@@ -5,6 +5,14 @@ histórico archivado, cuando exista, va a vivir en `docs/historico/`.
 
 ---
 
+## 2026-11-26 — Copiar el enlace de la sala desde el encabezado
+
+- Tocar el código de sala o su icono de copiar guarda el enlace completo en el portapapeles. El gesto está disponible al entrar en una sala y tiene una etiqueta accesible.
+- El enlace abre la sala web desde WhatsApp. En la app se puede pegar en «Código o enlace».
+- En un Infinix GT 20 Pro con Android 16 se verificó el enlace exacto al pegarlo y se volvió a entrar a la misma sala. Pasaron 602 pruebas unitarias y compiló el APK de depuración.
+
+---
+
 ## 2026-10-20 — Fase 8: el botón «Actualizar» del diálogo «Cambiar el video de la sala» ya no se parte (hecho y confirmado)
 
 - **Qué pasó:** «Actualizar» se veía partido en «Actualiz / ar». El título de su fila no tenía weight y se quedaba con todo el ancho; el enlace recibía lo que sobraba (peor con letra grande).

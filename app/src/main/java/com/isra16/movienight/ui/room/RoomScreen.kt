@@ -1,7 +1,11 @@
 package com.isra16.movienight.ui.room
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.Configuration
+import android.os.Build
 import android.util.Log
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.core.animate
@@ -10,6 +14,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -81,6 +87,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -276,6 +284,7 @@ private fun RoomHeader(vm: RoomViewModel, onLeave: () -> Unit, onShowViewers: ()
             TextButton(onClick = onLeave) { Text("Salir") }
             RoomHeaderTitle(
                 roomId = vm.roomId,
+                roomLink = if (inRoom && !compact) vm.roomLink else null,
                 showHostLine = inRoom && vm.isHost,
                 visible = !compact,
                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
@@ -294,15 +303,55 @@ private fun RoomHeader(vm: RoomViewModel, onLeave: () -> Unit, onShowViewers: ()
  * `Column` y el `Row` de [RoomHeader], `AnimatedVisibility` se resolvería contra el `ColumnScope` de afuera y Compose lo rechaza.
  */
 @Composable
-private fun RoomHeaderTitle(roomId: String, showHostLine: Boolean, visible: Boolean, modifier: Modifier = Modifier) {
+private fun RoomHeaderTitle(
+    roomId: String,
+    roomLink: String?,
+    showHostLine: Boolean,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val copyLabel = stringResource(R.string.copy_room_link)
+    val copyModifier = if (roomLink == null) {
+        Modifier
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = copyLabel) {
+                context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
+                    val label = context.getString(R.string.room_link)
+                    clipboard.setPrimaryClip(ClipData.newPlainText(label, roomLink))
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        Toast.makeText(context, R.string.room_link_copied, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+    }
     Box(modifier) {
         AnimatedVisibility(
             visible = visible,
             enter = fadeIn(tween(ROOM_HEADER_ANIM_MS)),
             exit = fadeOut(tween(ROOM_HEADER_ANIM_MS)),
         ) {
-            Column {
-                Text("Sala $roomId", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(modifier = copyModifier, verticalArrangement = Arrangement.Center) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Sala $roomId",
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (roomLink != null) {
+                        Icon(
+                            painterResource(R.drawable.ic_content_copy),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 if (showHostLine) {
                     Text("Eres el host", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }

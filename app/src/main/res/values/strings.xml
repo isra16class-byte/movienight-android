@@ -2,4 +2,7 @@
     <string name="app_name">MovieNight</string>
     <string name="home_tagline">Una película, buena compañía.</string>
     <string name="playback_channel_name">Reproducción</string>
+    <string name="room_link">Enlace de la sala</string>
+    <string name="copy_room_link">Copiar enlace de la sala</string>
+    <string name="room_link_copied">Enlace copiado</string>
 </resources>

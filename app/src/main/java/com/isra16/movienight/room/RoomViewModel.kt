@@ -101,6 +101,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
     private val baseUrl = container.baseUrl
 
     val roomId: String = savedStateHandle.get<String>(ROOM_ID_ARG).orEmpty()
+    val roomLink: String get() = "$baseUrl/room/$roomId"
 
     /** `userId` por dispositivo: sirve para distinguir "mis" mensajes y para que el server reconozca reconexiones. */
     val myUserId: String = container.userIds.userId
