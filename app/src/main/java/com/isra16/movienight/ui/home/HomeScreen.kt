@@ -156,6 +156,7 @@ fun HomeScreen(
     var showDriveSettings by rememberSaveable { mutableStateOf(false) }
     var confirmDriveChange by rememberSaveable { mutableStateOf(false) }
     val driveAvailable = DriveAuthorization(vm)
+    val driveTabAvailable = DrivePickerTab(vm)
     var showUploadAndCreate by rememberSaveable { mutableStateOf(false) }
 
     if (confirmDriveChange) {
@@ -337,12 +338,12 @@ fun HomeScreen(
                                                     Text("Gestionar", modifier = Modifier.clearAndSetSemantics { contentDescription = "Gestionar Mi Drive" })
                                                 }
                                             }
-                                            if (vm.driveMessage != null || vm.driveError != null || driveBrowserError) {
-                                                Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                                                    vm.driveMessage?.let { Text(it) }
-                                                    vm.driveError?.let { ErrorText(it) }
-                                                    if (driveBrowserError) ErrorText("No se encontró un navegador para abrir Mi Drive.")
-                                                }
+                                        }
+                                        if (vm.driveMessage != null || vm.driveError != null || driveBrowserError) {
+                                            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                                                vm.driveMessage?.let { Text(it) }
+                                                vm.driveError?.let { ErrorText(it) }
+                                                if (driveBrowserError) ErrorText("No se encontró un navegador para abrir Mi Drive.")
                                             }
                                         }
                                     }
@@ -471,7 +472,6 @@ fun HomeScreen(
         }
         if (showAddVideos) {
             val catalog = vm.library as? LibraryState.Loaded
-            val drive = catalog?.driveAccount
             GlassDialog(
                 onDismissRequest = { showAddVideos = false },
                 title = "Agregar videos",
@@ -480,14 +480,7 @@ fun HomeScreen(
                 if (catalog?.driveStatus != null) {
                     GlassButton("Google Drive", busy = vm.driveBusy, enabled = !vm.driveBusy, onClick = {
                         showAddVideos = false
-                        when {
-                            driveAvailable && drive?.androidPicker == true && drive.connected -> vm.pickDriveVideos()
-                            driveAvailable && drive?.androidPicker == true -> vm.connectDrive(replace = false)
-                            else -> {
-                                openedDrive = openInBrowser(context, vm.driveLibraryLink)
-                                driveBrowserError = !openedDrive
-                            }
-                        }
+                        vm.pickDriveVideos(browserAvailable = driveTabAvailable, nativeAvailable = driveAvailable)
                     })
                 }
                 GlassButton("Dispositivo", busy = false, enabled = !uploadState.isBusy(), onClick = {

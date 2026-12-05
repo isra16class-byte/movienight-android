@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.isra16.movienight.MovieNightApp
 import com.isra16.movienight.auth.SessionState
@@ -49,9 +50,11 @@ import com.isra16.movienight.net.toFollowUp
 import com.isra16.movienight.net.toItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 private const val MSG_NAME_NOT_SAVED = "No se pudo guardar. Inténtalo de nuevo."
@@ -60,6 +63,10 @@ internal sealed interface DrivePrompt {
     class Connect(val serverClientId: String) : DrivePrompt
     class Pick(val email: String) : DrivePrompt
 }
+
+private const val DRIVE_TAB_OPERATION = "driveTabOperation"
+private val driveTabKey = Regex("[A-Za-z0-9_-]{43}")
+private val driveTabTicketPattern = Regex("[a-f0-9]{64}")
 
 private const val DRIVE_ANDROID_UNAVAILABLE = "Google Drive no pudo abrirse en la app. Puedes gestionarlo en el navegador."
 
@@ -114,7 +121,7 @@ suspend fun fetchLibrary(api: MovieNightApi, baseUrl: String, onSessionExpired: 
  * Sin sesión válida el server contesta 401; en ese caso se le pide al `SessionManager` que vuelva a
  * consultar `/auth/me`, que pasa el estado a "sin sesión" y la raíz de la app muestra el login.
  */
-class HomeViewModel(app: Application) : AndroidViewModel(app) {
+class HomeViewModel(app: Application, private val savedState: SavedStateHandle) : AndroidViewModel(app) {
 
     private val container = (app as MovieNightApp).container
     private val api = container.api
@@ -152,7 +159,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private var replacingDrive = false
     internal var drivePrompt by mutableStateOf<DrivePrompt?>(null)
         private set
-    var driveBusy by mutableStateOf(false)
+    internal val drivePickerTabUrl: String get() = "$baseUrl/android/drive-picker"
+    private var preferDriveTab = false
+    private var nativeDriveAvailable = true
+    private var connectForSelection = false
+    internal var driveTabTicket by mutableStateOf<String?>(null)
+        private set
+    private var readingDriveTabResult = false
+    var driveBusy by mutableStateOf(savedState.get<String>(DRIVE_TAB_OPERATION) != null)
         private set
     var driveMessage by mutableStateOf<String?>(null)
         private set
@@ -164,6 +178,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     fun connectDrive(replace: Boolean) {
         if (driveBusy) return
         beginDriveAction()
+        requestDriveConnection(replace)
+    }
+
+    private fun requestDriveConnection(replace: Boolean = false) {
         replacingDrive = replace
         viewModelScope.launch {
             val result = driveApi.start(replace)
@@ -180,12 +198,119 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pickDriveVideos() {
-        val account = (library as? LibraryState.Loaded)?.driveAccount ?: return
-        val email = account.email ?: return
-        if (driveBusy || !account.connected) return
+    internal fun pickDriveVideos(browserAvailable: Boolean, nativeAvailable: Boolean) {
+        if (driveBusy) return
         beginDriveAction()
-        drivePrompt = DrivePrompt.Pick(email)
+        preferDriveTab = browserAvailable
+        nativeDriveAvailable = nativeAvailable
+        if (preferDriveTab) openDriveTab() else openNativeDrivePicker()
+    }
+
+    private fun openDriveTab(afterConnect: Boolean = false) {
+        viewModelScope.launch {
+            val result = driveApi.startPickerTab()
+            val body = parseJsonObject(result.body)
+            val operation = body?.optString("operation")?.takeIf(driveTabKey::matches)
+            val ticket = body?.optString("ticket")?.takeIf(driveTabTicketPattern::matches)
+            when {
+                result.code == 200 && operation != null && ticket != null -> {
+                    savedState[DRIVE_TAB_OPERATION] = operation
+                    driveTabTicket = ticket
+                }
+                isSessionExpired(result.code) -> endDriveAction(error = driveResultError(result))
+                body?.optString("code") == "DRIVE_RECONNECT" && !afterConnect -> connectToSelectVideos()
+                body?.optString("code") == "DRIVE_RECONNECT" -> endDriveAction(error = driveResultError(result))
+                else -> openNativeDrivePicker()
+            }
+        }
+    }
+
+    private fun openNativeDrivePicker() {
+        preferDriveTab = false
+        if (!nativeDriveAvailable) {
+            endDriveAction(error = DRIVE_ANDROID_UNAVAILABLE)
+            return
+        }
+        viewModelScope.launch {
+            val latest = fetchLibrary(api, baseUrl) { container.session.refresh() }
+            library = latest
+            val account = (latest as? LibraryState.Loaded)?.driveAccount
+            val email = account?.email
+            when {
+                account?.androidPicker != true -> endDriveAction(error = DRIVE_ANDROID_UNAVAILABLE)
+                account.connected && !email.isNullOrBlank() -> drivePrompt = DrivePrompt.Pick(email)
+                else -> connectToSelectVideos()
+            }
+        }
+    }
+
+    private fun connectToSelectVideos() {
+        if (!nativeDriveAvailable || connectForSelection) {
+            endDriveAction(error = "Vuelve a conectar Google Drive desde Gestionar Mi Drive.")
+            refresh()
+            return
+        }
+        connectForSelection = true
+        requestDriveConnection()
+    }
+
+    internal fun takeDriveTabTicket(ticket: String): Boolean {
+        if (driveTabTicket != ticket) return false
+        driveTabTicket = null
+        return true
+    }
+
+    internal fun driveTabReturned(closed: Boolean) {
+        val operation = savedState.get<String>(DRIVE_TAB_OPERATION) ?: return
+        if (readingDriveTabResult) return
+        readingDriveTabResult = true
+        viewModelScope.launch {
+            val result = withTimeoutOrNull(120_000) {
+                var result = driveApi.pickerTabResult(operation, closed)
+                while (parseJsonObject(result.body)?.optString("status") == "importing") {
+                    delay(1_000)
+                    result = driveApi.pickerTabResult(operation, closed)
+                }
+                result
+            }
+            savedState.remove<String>(DRIVE_TAB_OPERATION)
+            readingDriveTabResult = false
+            val body = result?.let { parseJsonObject(it.body) }
+            when (body?.optString("status")) {
+                "completed" -> showTabImportResult(body)
+                "cancelled", "picking", "loading", "open" -> endDriveAction(message = "Selección cancelada.")
+                "starting", "failed" -> openNativeDrivePicker()
+                "reconnect" -> connectToSelectVideos()
+                else -> {
+                    val error = if (result != null && isSessionExpired(result.code)) driveResultError(result)
+                    else "No se pudo confirmar el resultado del selector. Actualiza Mis videos."
+                    endDriveAction(error = error)
+                    refresh()
+                }
+            }
+        }
+    }
+
+    private fun showTabImportResult(result: JSONObject) {
+        val added = result.optInt("added")
+        val existing = result.optInt("existing")
+        val failed = result.optInt("failed")
+        if (added + existing == 0 && result.optBoolean("reconnect")) {
+            connectToSelectVideos()
+            return
+        }
+        val message = listOfNotNull(
+            added.takeIf { it > 0 }?.let { if (it == 1) "Se agregó 1 video." else "Se agregaron $it videos." },
+            existing.takeIf { it > 0 }?.let { "Ya estaban en Mi Drive: $it." },
+        ).joinToString(" ").ifEmpty { null }
+        val error = when {
+            result.optBoolean("reconnect") -> "Vuelve a conectar Google Drive para agregar los videos pendientes."
+            result.optBoolean("changed") -> "Una cinta cambió en Drive. Puedes confirmar su nueva versión en el navegador."
+            failed > 0 -> "Videos que no se pudieron agregar: $failed."
+            else -> null
+        }
+        endDriveAction(message, error)
+        refresh()
     }
 
     internal fun takeDrivePrompt(prompt: DrivePrompt): Boolean {
@@ -214,6 +339,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                     endDriveAction(error = DRIVE_ANDROID_UNAVAILABLE)
                 } else {
                     val result = driveApi.complete(state, code)
+                    if (result.code == 200 && connectForSelection) {
+                        if (preferDriveTab) openDriveTab(afterConnect = true) else openNativeDrivePicker()
+                        return@launch
+                    }
                     if (result.code == 200) endDriveAction(message = "Google Drive conectado.")
                     else endDriveAction(error = driveResultError(result))
                 }
@@ -269,6 +398,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         activeDrivePrompt = null
         driveConnectionState = null
         replacingDrive = false
+        connectForSelection = false
+        driveTabTicket = null
         driveBusy = false
         driveMessage = message
         driveError = error

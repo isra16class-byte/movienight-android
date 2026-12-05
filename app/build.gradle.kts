@@ -34,14 +34,18 @@ android {
         applicationId = "com.isra16.movienight"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
         debug {
+            if (providers.gradleProperty("movienight.pilot.debug").orNull == "true") {
+                applicationIdSuffix = ".piloto"
+                resValue("string", "app_name", "MovieNight Piloto")
+            }
             buildConfigField("String", "BASE_URL", "\"$debugBaseUrl\"")
         }
         release {
@@ -70,6 +74,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.browser)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)

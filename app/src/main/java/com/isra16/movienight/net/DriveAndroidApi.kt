@@ -23,6 +23,11 @@ internal class DriveAndroidApi(private val baseUrl: String, http: OkHttpClient) 
         .build()
     private val json = "application/json; charset=utf-8".toMediaType()
 
+    suspend fun startPickerTab() = post("picker/start", JSONObject())
+
+    suspend fun pickerTabResult(operation: String, closed: Boolean) =
+        post("picker/result", JSONObject().put("operation", operation).put("closed", closed))
+
     suspend fun start(replace: Boolean) = post("start", JSONObject().put("replace", replace))
 
     suspend fun complete(state: String, code: String) =

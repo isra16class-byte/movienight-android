@@ -5,6 +5,14 @@ histórico archivado, cuando exista, va a vivir en `docs/historico/`.
 
 ---
 
+## 2026-12-05 — Google Picker integrado en Biblioteca
+
+- «Agregar videos → Google Drive» abre una pestaña integrada cuando el navegador admite el retorno de Auth Tab. Con Mi Drive conectado, el selector se abre sin volver a pedir el consentimiento de Google. Si es preciso reconectar, se usa la autorización nativa existente y se reintenta la apertura.
+- Al volver, la Biblioteca confirma el estado con el backend, actualiza «Mis videos» y presenta el resultado. Un fallo de apertura activa el respaldo nativo. Cancelar desde Picker o cerrar la pestaña vuelve a Biblioteca.
+- El APK opcional de piloto conserva el identificador `com.isra16.movienight.piloto` mediante la propiedad Gradle `movienight.pilot.debug=true`.
+
+- Con JDK 21 pasaron 606 pruebas unitarias y compiló el APK de localhost:3001. En el Infinix X6871 se actualizó solo MovieNight Piloto. Se comprobó la reapertura sin consentimiento, la cancelación en Picker y con Atrás, el respaldo nativo ante un fallo de canje y una selección múltiple de dos MP4 existentes. Al volver a Biblioteca se mostró «Ya estaban en Mi Drive: 2». La reconexión por revocación se cubrió con dobles de Google.
+
 ## 2026-12-04 — Biblioteca, Salas y selector de cintas
 
 - La pestaña Salas muestra el encabezado con imagen, «Unirse a una sala» y «Mis salas», en ese orden. Las salas recientes se reabren desde «Mis salas». Si hay una subida activa, su progreso aparece debajo.
