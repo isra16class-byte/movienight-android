@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -85,6 +86,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -205,15 +207,7 @@ fun RoomScreen(onLeave: () -> Unit, vm: RoomViewModel = viewModel()) {
     if (vm.showChangeVideo && vm.isHost) ChangeVideoDialog(vm)
     // La lista de conectados (con la moderación) se abre desde la cabecera o desde la pantalla completa.
     if (showViewers) {
-        ViewersDialog(
-            vm = vm,
-            onDismiss = { showViewers = false },
-            // "Cambiar video" (solo host): se cierra la lista y se abre el cuadro de cambiar, para que no queden dos ventanas apiladas.
-            onChangeVideo = {
-                showViewers = false
-                vm.openChangeVideo()
-            },
-        )
+        ViewersDialog(vm = vm, onDismiss = { showViewers = false })
     }
     if (layout == RoomLayout.FULLSCREEN) {
         RoomFullscreen(
@@ -291,9 +285,32 @@ private fun RoomHeader(vm: RoomViewModel, onLeave: () -> Unit, onShowViewers: ()
             )
             if (inRoom) {
                 TextButton(onClick = onShowViewers) {
-                    Text(if (vm.viewerCount == 1) "1 conectado" else "${vm.viewerCount} conectados")
+                    Icon(painterResource(R.drawable.ic_group), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${vm.viewerCount} en sala")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RoomPlaybackStatus(vm: RoomViewModel) {
+    val showHostPause = !vm.isHost && vm.hostPaused && vm.isConnected
+    if (!vm.player.hasSubtitles && !showHostPause) return
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        if (vm.player.hasSubtitles) {
+            FilterChip(
+                selected = vm.player.subtitlesEnabled,
+                onClick = vm.player::toggleSubtitles,
+                label = { Text("Subtítulos") },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_room_cc), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+        }
+        if (showHostPause) {
+            Text("El anfitrión puso pausa", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp))
         }
     }
 }
@@ -345,7 +362,7 @@ private fun RoomHeaderTitle(
                     )
                     if (roomLink != null) {
                         Icon(
-                            painterResource(R.drawable.ic_content_copy),
+                            painterResource(R.drawable.ic_room_link),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary,
@@ -458,6 +475,7 @@ private fun RoomContentBody(
     // Al empezar a responder se pide el foco del campo (abre el teclado). El campo solo existe si no está silenciado; `runCatching` por si
     // todavía no está colocado.
     val chatFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     LaunchedEffect(replyingTo) {
         if (replyingTo != null) runCatching { chatFocus.requestFocus() }
     }
@@ -472,6 +490,7 @@ private fun RoomContentBody(
             onEnterFullscreen = onEnterFullscreen,
             liveReactions = vm.liveReactions,
         )
+        if (!keyboardOpen) RoomPlaybackStatus(vm)
 
         // Avance de una subida cuando el cuadro "Cambiar video" está oculto.
         RoomUploadBanner(vm)
@@ -524,23 +543,23 @@ private fun RoomContentBody(
             // como la web. Silenciado se puede reaccionar (el server solo bloquea el chat), así que sigue visible.
             if (!keyboardOpen) ReactionBar(onPick = { vm.sendReaction(it) }, chipColor = chat.other)
 
-            if (vm.isMuted) {
-                Surface(Modifier.fillMaxWidth().padding(8.dp), shape = RoundedCornerShape(12.dp), color = chat.notice) {
-                    Text(
-                        MUTED_CHAT_NOTICE,
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                if (replyingTo != null) ReplyBar(replyingTo, onCancel = { onReplyingToChange(null) })
-                Row(
-                    Modifier.fillMaxWidth().padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            if (!vm.isMuted && replyingTo != null) ReplyBar(replyingTo, onCancel = { onReplyingToChange(null) })
+            Row(
+                Modifier.fillMaxWidth().padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (vm.isMuted) {
+                    Surface(Modifier.weight(1f).padding(4.dp), shape = RoundedCornerShape(12.dp), color = chat.notice) {
+                        Text(
+                            MUTED_CHAT_NOTICE,
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                } else {
                     Box(Modifier.weight(1f)) {
                         // Campo fino y sin etiqueta (Fase 8, paso 5k); el lector de pantalla lee "Escribe un mensaje" mientras está vacío.
                         GlassCompactField(
@@ -555,6 +574,19 @@ private fun RoomContentBody(
                             focusRequester = chatFocus,
                         )
                     }
+                }
+                if (vm.isHost) {
+                    IconButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            vm.openChangeVideo()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_nav_library), contentDescription = "Cambiar cinta")
+                    }
+                }
+                if (!vm.isMuted) {
                     GlassButton("Enviar", busy = false, onClick = ::send, modifier = Modifier.width(104.dp), enabled = canSend, compact = true)
                 }
             }
@@ -763,7 +795,7 @@ private val ReplyingToSaver: Saver<ChatMessage?, Any> = Saver(
  * El video de la sala. Los controles van encima del video, como en un reproductor normal (Fase 7C; antes iban
  * debajo): aparecen al tocar el video y se esconden solos a los 3 s. Dibujar Compose encima de la `SurfaceView` del
  * `PlayerView` (que no usa los controles nativos de Media3) ya se comprobó en la pantalla completa. Debajo del
- * video no queda nada: el nombre de la cinta y "Cambiar video" se mudaron a la lista de conectados (Fase 8, paso 5g).
+ * video, el chat ocupa el espacio restante. El acceso a la Biblioteca está junto al campo de chat.
  *
  * Quien NO es host solo ve una barra de progreso de solo lectura (sin play/pause ni salto: la sala la
  * maneja el host, igual que en `room.html` con `video.controls = false`). Quien es host (confirmado por el

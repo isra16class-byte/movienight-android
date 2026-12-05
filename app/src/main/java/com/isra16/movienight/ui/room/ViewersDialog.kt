@@ -46,13 +46,10 @@ private data class AwaitingConfirm(val action: ModerationAction, val viewerId: S
  * (confirmado por el server), cada fila de otra persona trae un menú con hacer host, silenciar / quitar silencio
  * y expulsar; quien no es host no ve acciones. Hacer host y expulsar piden confirmación.
  *
- * Arriba de la lista va la cinta de la sala (una línea "Viendo" y debajo el nombre, o solo "Sin cinta") para todos; el host ve
- * debajo el botón "Cambiar video" ([onChangeVideo]; quien llama cierra esta lista y abre el cuadro de cambiar). Fase 8, paso 5g:
- * antes eso estaba bajo el video. Después, un separador y "Conectados · N" con la lista (solo ella se desplaza). Solo orden y
- * alineación visual (paso 5m): textos, acciones y llamadas a [vm] no cambian.
+ * El título de la cinta precede a la lista de participantes.
  */
 @Composable
-fun ViewersDialog(vm: RoomViewModel, onDismiss: () -> Unit, onChangeVideo: () -> Unit) {
+fun ViewersDialog(vm: RoomViewModel, onDismiss: () -> Unit) {
     var awaiting by remember { mutableStateOf<AwaitingConfirm?>(null) }
 
     // Un problema de una vez anterior ya no dice nada al volver a abrir la lista.
@@ -73,7 +70,6 @@ fun ViewersDialog(vm: RoomViewModel, onDismiss: () -> Unit, onChangeVideo: () ->
                 Text("Sin cinta", style = MaterialTheme.typography.bodyLarge, maxLines = 2)
             }
         }
-        if (vm.isHost) GlassButton("Cambiar video", busy = false, onClick = onChangeVideo, compact = true)
         GlassFieldDivider()
         // El encabezado queda fuera del desplazamiento: solo la lista (y el aviso de moderación) hace scroll.
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

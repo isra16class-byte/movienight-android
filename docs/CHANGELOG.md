@@ -5,6 +5,16 @@ histórico archivado, cuando exista, va a vivir en `docs/historico/`.
 
 ---
 
+## 2026-12-04 — Biblioteca, Salas y selector de cintas
+
+- La pestaña Salas muestra el encabezado con imagen, «Unirse a una sala» y «Mis salas», en ese orden. Las salas recientes se reabren desde «Mis salas». Si hay una subida activa, su progreso aparece debajo.
+- La Biblioteca usa el estilo de vidrio de la app para los controles compactos de búsqueda, orden y filtros por origen. «Agregar videos» abre un selector de Mi Drive o dispositivo. Se conserva la gestión de Mi Drive, con su estado y la alternativa por navegador, así como la selección de varios MP4, la subida sola o con creación de sala y la contraseña opcional.
+- «Mis videos» tiene la acción «Actualizar» a la derecha. El catálogo usa filas contiguas con divisores, miniaturas horizontales, título, origen, duración y «Crear sala». Hay alternativas para miniaturas o duraciones ausentes y estados para carga, error, catálogo vacío y búsqueda sin resultados.
+- En la sala, el anfitrión abre «Cambiar cinta» con la claqueta entre el campo de mensaje y «Enviar». El reproductor queda justo debajo del encabezado. El panel inferior usa el mismo estilo de vidrio e incluye búsqueda, filtros y «Usar en esta sala». La confirmación conserva la regla de reiniciar en cero y en pausa, y abrir el panel conserva el borrador del chat. El título privado se usa en la sala y «Mis salas» conserva el nombre genérico de Mi Drive.
+- Con JDK 21, `gradlew.bat '-Pmovienight.baseUrl.debug=http://localhost:3001' :app:testDebugUnitTest :app:assembleDebug` completó 606 pruebas unitarias y generó el APK. En el Infinix X6871 se instaló solo `com.isra16.movienight.piloto` y se usó `adb reverse tcp:3001 tcp:3001` con el Docker `movienight-drive-piloto`. En claro y oscuro se comprobó el diseño de Biblioteca y Sala. Se revisaron filtros, orden, búsqueda, apertura del selector de Google y las opciones del dispositivo, diálogo de creación, reapertura desde «Mis salas» y confirmación de cambio de cinta con el borrador del chat intacto. Se cancelaron los flujos de prueba antes de importar, crear o cambiar la cinta de la sala existente. La subida completa y el cambio efectivo de una cinta privada no se repitieron en Android en esta ronda.
+
+---
+
 ## 2026-11-26 — Copiar el enlace de la sala desde el encabezado
 
 - Tocar el código de sala o su icono de copiar guarda el enlace completo en el portapapeles. El gesto está disponible al entrar en una sala y tiene una etiqueta accesible.

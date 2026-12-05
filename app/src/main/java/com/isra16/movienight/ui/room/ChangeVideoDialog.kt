@@ -3,23 +3,28 @@ package com.isra16.movienight.ui.room
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isra16.movienight.home.LibraryState
@@ -42,203 +48,156 @@ import com.isra16.movienight.net.isBusy
 import com.isra16.movienight.net.progressLabel
 import com.isra16.movienight.room.RoomViewModel
 import com.isra16.movienight.ui.auth.ErrorText
+import com.isra16.movienight.ui.auth.GLASS_CARD_TINT_ALPHA
 import com.isra16.movienight.ui.auth.GlassButton
 import com.isra16.movienight.ui.auth.GlassDialog
 import com.isra16.movienight.ui.auth.GlassLinkButton
-import com.isra16.movienight.ui.library.DriveFilters
-import com.isra16.movienight.ui.library.DriveSort
-import com.isra16.movienight.ui.library.DriveTapeCard
-import com.isra16.movienight.ui.library.driveTapes
+import com.isra16.movienight.ui.auth.GlassPanel
+import com.isra16.movienight.ui.library.TapeFilters
+import com.isra16.movienight.ui.library.TapeSort
+import com.isra16.movienight.ui.library.TapeCard
+import com.isra16.movienight.ui.library.filterTapes
+import com.isra16.movienight.ui.theme.LocalGlassColors
 import com.isra16.movienight.ui.upload.UploadStatusBody
 import com.isra16.movienight.ui.upload.rememberNotificationGate
 
-/**
- * "Cambiar video" (solo el host, Fase 4B): elegir uno de la biblioteca (pide confirmar, porque lo ven todos y
- * arranca desde el principio) o subir uno nuevo del teléfono, que al terminar pasa a ser el video de la sala.
- *
- * Una subida en curso se puede ocultar con "Ocultar": sigue, y [RoomUploadBanner] muestra cómo va.
- */
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChangeVideoDialog(vm: RoomViewModel) {
     var confirming by remember { mutableStateOf<LibraryItem?>(null) }
-    var driveQuery by rememberSaveable { mutableStateOf("") }
-    var driveSort by rememberSaveable { mutableStateOf(DriveSort.RECENT) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var source by rememberSaveable { mutableStateOf<LibrarySource?>(null) }
+    var sort by rememberSaveable { mutableStateOf(TapeSort.RECENT) }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onVideoPicked(uri)
     }
     val askNotifications = rememberNotificationGate()
+    val openPicker = { askNotifications { pickVideo.launch(arrayOf("video/*")) } }
     val upload = vm.upload
     val busy = upload.isBusy() || vm.isChangingVideo
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 
-    // Ventana de vidrio (Fase 8, paso 5f): misma lista con desplazamiento (alto máximo 440 dp) y mismos textos.
-    GlassDialog(
+    ModalBottomSheet(
         onDismissRequest = vm::hideChangeVideo,
-        title = "Cambiar el video de la sala",
-        confirmButton = {
-            GlassButton(
-                if (upload.isBusy()) "Ocultar" else "Cerrar",
-                busy = false,
-                onClick = vm::hideChangeVideo,
-                modifier = Modifier.width(120.dp),
-            )
-        },
+        sheetState = sheetState,
+        shape = sheetShape,
+        containerColor = Color.Transparent,
+        dragHandle = null,
     ) {
-        LazyColumn(
-            modifier = Modifier.heightIn(max = 440.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        GlassPanel(
+            modifier = Modifier.fillMaxHeight(0.94f).imePadding(),
+            contentPadding = 0.dp,
+            spacing = 0.dp,
+            panelShape = sheetShape,
+            tint = LocalGlassColors.current.panelTint.copy(alpha = GLASS_CARD_TINT_ALPHA),
         ) {
-            item {
-                UploadStatusBody(
-                    state = upload,
-                    idle = {
-                        Text(
-                            "$MSG_PICK_VIDEO_FROM_PHONE Máximo $MAX_SIMPLE_PUT_LABEL. Se sube y pasa a ser el video de la sala.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        GlassButton(
-                            "Subir uno nuevo",
-                            busy = false,
-                            onClick = { askNotifications { pickVideo.launch(arrayOf("video/*")) } },
-                            enabled = !vm.isChangingVideo,
-                        )
-                    },
-                    onPick = { askNotifications { pickVideo.launch(arrayOf("video/*")) } },
-                    onCancel = vm::cancelUpload,
-                    onRetry = vm::retryUpload,
-                    onDismiss = vm::dismissUpload,
-                    uploadingHint = "Puedes usar otras apps, pero no salgas de la sala: la subida se cortaría.",
-                )
-            }
-            if (vm.isChangingVideo) {
-                item {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f))
+            Column(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Cambiar cinta", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    GlassButton(
+                        text = if (upload.isBusy()) "Ocultar" else "Cerrar",
+                        busy = false,
+                        onClick = vm::hideChangeVideo,
+                        modifier = Modifier.widthIn(max = 112.dp),
+                        compact = true,
+                    )
+                }
+                TapeFilters(query, { query = it }, source, { source = it }, sort, { sort = it })
+                vm.changeVideoError?.let { ErrorText(it) }
+                if (vm.isChangingVideo) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text("Cambiando el video de la sala…", style = MaterialTheme.typography.bodyMedium)
+                        Text("Cambiando la cinta…")
                     }
                 }
-            }
-            vm.changeVideoError?.let { message -> item { ErrorText(message) } }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "O elige uno de la biblioteca",
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        GlassLinkButton(
-                            "Actualizar",
-                            enabled = vm.changeLibrary !is LibraryState.Loading,
-                            onClick = vm::loadChangeLibrary,
-                        )
-                    }
-                }
-            }
-            when (val library = vm.changeLibrary) {
-                LibraryState.Loading -> item {
-                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-                is LibraryState.Error -> item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ErrorText(library.message)
-                        GlassLinkButton("Reintentar", enabled = true, onClick = vm::loadChangeLibrary)
-                    }
-                }
-                is LibraryState.Loaded -> if (library.items.isEmpty()) {
-                    item {
-                        Text(
-                            "La biblioteca está vacía.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    if (library.items.any { it.source == LibrarySource.DRIVE }) {
-                        item(key = "my-drive") {
-                            Column {
-                                Text("Mi Drive", style = MaterialTheme.typography.titleMedium)
-                                DriveFilters(driveQuery, { driveQuery = it }, driveSort, { driveSort = it })
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (val library = vm.changeLibrary) {
+                        LibraryState.Loading -> item {
+                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
                             }
                         }
-                        val tapes = library.items.driveTapes(driveQuery, driveSort)
-                        if (tapes.isEmpty()) item { Text("No hay cintas que coincidan con la búsqueda.") }
-                        items(tapes, key = { it.key }) { item ->
-                            DriveTapeCard(item, "Usar en esta sala", vm::driveThumbnail, !busy) { confirming = item }
+                        is LibraryState.Error -> item {
+                            ErrorText(library.message)
+                            TextButton(onClick = vm::loadChangeLibrary) { Text("Reintentar") }
+                        }
+                        is LibraryState.Loaded -> {
+                            val tapes = library.items.filterTapes(query, source, sort)
+                            if (tapes.isEmpty()) item {
+                                Text(
+                                    when {
+                                        library.items.isEmpty() -> "La biblioteca está vacía."
+                                        query.isNotBlank() -> "No hay cintas que coincidan con la búsqueda."
+                                        else -> "No hay cintas de este origen."
+                                    },
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            }
+                            items(tapes, key = { it.key }) { item ->
+                                TapeCard(item, "Usar en esta sala", vm::driveThumbnail, !busy) { confirming = item }
+                            }
+                            item { TextButton(onClick = vm::loadChangeLibrary) { Text("Actualizar biblioteca") } }
                         }
                     }
-                    val otherItems = library.items.filter { it.source != LibrarySource.DRIVE }
-                    otherItems.groupBy { it.source }.forEach { (source, tapes) ->
-                        if (source != null) item(key = source.wire) {
-                            Text(source.label, style = MaterialTheme.typography.titleMedium)
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            UploadStatusBody(
+                                state = upload,
+                                idle = {
+                                    Text(
+                                        "$MSG_PICK_VIDEO_FROM_PHONE Máximo $MAX_SIMPLE_PUT_LABEL. Se sube y pasa a ser la cinta de la sala.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    GlassButton("Subir una cinta nueva", busy = false, onClick = openPicker, enabled = !vm.isChangingVideo)
+                                },
+                                onPick = openPicker,
+                                onCancel = vm::cancelUpload,
+                                onRetry = vm::retryUpload,
+                                onDismiss = vm::dismissUpload,
+                                uploadingHint = "Puedes usar otras apps, pero no salgas de la sala: la subida se cortaría.",
+                            )
                         }
-                        items(tapes, key = { it.key }) { item ->
-                            LibraryRow(item, enabled = !busy && item.available) { confirming = item }
-                        }
+                    }
+                }
+                confirming?.let { item ->
+                    GlassDialog(
+                        onDismissRequest = { confirming = null },
+                        title = "¿Cambiar la cinta?",
+                        confirmButton = {
+                            GlassButton(
+                                "Cambiar",
+                                busy = false,
+                                onClick = {
+                                    confirming = null
+                                    vm.changeVideoTo(item)
+                                },
+                                modifier = Modifier.width(120.dp),
+                            )
+                        },
+                        dismissButton = { GlassLinkButton("Cancelar", enabled = true, onClick = { confirming = null }) },
+                    ) {
+                        val sharing = if (item.source == LibrarySource.DRIVE) {
+                            " Los invitados admitidos podrán ver esta cinta privada."
+                        } else ""
+                        Text("La sala pasará a «${item.displayName}» y quedará en pausa desde el inicio.$sharing")
                     }
                 }
             }
         }
-    }
-
-    confirming?.let { item ->
-        GlassDialog(
-            onDismissRequest = { confirming = null },
-            title = "¿Cambiar el video?",
-            confirmButton = {
-                GlassButton(
-                    "Cambiar",
-                    busy = false,
-                    onClick = {
-                        confirming = null
-                        vm.changeVideoTo(item)
-                    },
-                    modifier = Modifier.width(120.dp),
-                )
-            },
-            dismissButton = { GlassLinkButton("Cancelar", enabled = true, onClick = { confirming = null }) },
-        ) {
-            Text(
-                "La sala pasará a «${item.displayName}» y empezará en pausa." +
-                    if (item.source == LibrarySource.DRIVE) " Los invitados admitidos podrán ver esta cinta privada."
-                    else " Todos verán el cambio.",
-                style = MaterialTheme.typography.bodyLarge,
-            )
-        }
-    }
-}
-
-@Composable
-private fun LibraryRow(item: LibraryItem, enabled: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            item.displayName,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            item.details,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

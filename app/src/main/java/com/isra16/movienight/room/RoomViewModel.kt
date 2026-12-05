@@ -183,6 +183,8 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
         private set
     var videoName by mutableStateOf("")
         private set
+    var hostPaused by mutableStateOf(false)
+        private set
     var typingUser by mutableStateOf<String?>(null)
         private set
 
@@ -610,6 +612,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
             }
             is RoomEvent.HostStatus -> {
                 isHost = event.isHost
+                if (isHost) hostPaused = false
                 hostToken = if (event.isHost) event.hostToken else null
                 // Si se perdió el rol, no se queda abierto un cuadro que solo el host puede usar.
                 if (!event.isHost) {
@@ -624,11 +627,12 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
                 markJoined()
             }
             is RoomEvent.RoomData -> {
-                videoName = if (event.drive) "Mi Drive" else videoDisplayName(event.videoFile)
+                videoName = event.videoTitle ?: if (event.drive) "Mi Drive" else videoDisplayName(event.videoFile)
+                hostPaused = !isHost && event.position?.paused == true
                 // "Mis salas" (Home): `room-data` es lo último que manda el server al aceptar el `join-room`, así que una sala a la que se
                 // falló la contraseña no llega acá. También llega al reconectar: el registro es un upsert (no duplica, actualiza la hora).
                 (container.session.state.value as? SessionState.LoggedIn)?.let {
-                    container.recentRooms.record(it.id, roomId, videoName, System.currentTimeMillis())
+                    container.recentRooms.record(it.id, roomId, if (event.drive) "Mi Drive" else videoName, System.currentTimeMillis())
                 }
                 // El subtítulo va primero, para que el video cargue ya con él (y, al reconectar, para enterarse
                 // de uno que cambió mientras no había conexión).
@@ -644,7 +648,8 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
             }
             is RoomEvent.VideoChanged -> {
                 // El host cambió la cinta: se recarga siempre y arranca en pausa desde el principio.
-                videoName = if (event.drive) "Mi Drive" else videoDisplayName(event.videoFile)
+                videoName = event.videoTitle ?: if (event.drive) "Mi Drive" else videoDisplayName(event.videoFile)
+                hostPaused = !isHost
                 loadRoomVideo(event.videoFile, event.drive, event.videoVersion, null, true)
             }
             is RoomEvent.DrivePlaybackOffer -> exchangeDriveOffer(event)
@@ -662,6 +667,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
             // un traspaso), para no pelear con los controles locales. Aplicarlo no emite nada (ningún listener del
             // ExoPlayer emite `sync`): un seek que viene del server no puede rebotar de vuelta.
             is RoomEvent.Sync -> if (!isHost && acceptsVideoSync(videoVersion, event.videoVersion, driveVideo)) {
+                event.message.hostPaused?.let { hostPaused = it }
                 if (driveVideo) {
                     drivePosition = updateHostReference(drivePosition, event.message, SystemClock.elapsedRealtime())
                 }

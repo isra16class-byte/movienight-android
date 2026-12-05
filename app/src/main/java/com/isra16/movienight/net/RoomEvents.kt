@@ -57,11 +57,13 @@ sealed interface RoomEvent {
         val subtitleFile: String? = null,
         val drive: Boolean = false,
         val videoVersion: Long? = null,
+        val videoTitle: String? = null,
     ) : RoomEvent
     data class VideoChanged(
         val videoFile: String?,
         val drive: Boolean = false,
         val videoVersion: Long? = null,
+        val videoTitle: String? = null,
     ) : RoomEvent
 
     class DrivePlaybackOffer(val socketId: String, val ticket: String, val videoVersion: Long) : RoomEvent
@@ -115,10 +117,16 @@ fun parseServerEvent(name: String, args: Array<out Any?>): RoomEvent? {
                 it.optStringOrNull("subtitleFile"),
                 it.optString("source") == "drive",
                 it.readVideoVersion(),
+                it.optStringOrNull("videoTitle"),
             )
         }
         "video-changed" -> (first as? JSONObject)?.let {
-            RoomEvent.VideoChanged(it.optStringOrNull("videoFile"), it.optString("source") == "drive", it.readVideoVersion())
+            RoomEvent.VideoChanged(
+                it.optStringOrNull("videoFile"),
+                it.optString("source") == "drive",
+                it.readVideoVersion(),
+                it.optStringOrNull("videoTitle"),
+            )
         }
         "drive-playback-offer" -> (first as? JSONObject)?.let {
             val id = it.optStringOrNull("socketId") ?: return null

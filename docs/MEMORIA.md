@@ -94,7 +94,7 @@ movienight-android/
         room/RoomScreen.kt      # sala: cabecera, contraseña, error, "te sacaron" (5), chat (el reproductor de la sala va con `RoomPlayer`, Fase 3A)
         room/RoomGlass.kt       # Fase 8 (5): RoomGlassSheet (una hoja de vidrio a pantalla completa detrás de la sala), RoomGlassBar y roomChatColors (los estados de la sala van en una tarjeta de vidrio; RoomSolidZone ya no existe)
         room/ViewersDialog.kt   # lista "En la sala": estado de cada persona y, para el host, el menú Acciones (hacer host / silenciar / expulsar) (5); cada fila lleva el avatar de la persona
-        room/ChangeVideoDialog.kt # host: cuadro "Cambiar video" (biblioteca o subir uno nuevo) y aviso de avance de la subida (4B)
+        room/ChangeVideoDialog.kt # Panel inferior «Cambiar cinta» para el anfitrión y aviso de progreso de subida
         upload/UploadStatus.kt  # cuerpo de una subida según su UploadState (lo usan la pantalla principal y la sala) y KeepScreenOn
         room/PictureInPicture.kt # 7A: disponibilidad de PiP, actividad y PipHost
         room/RoomDanmaku.kt     # 7 (2A, 2D): DanmakuLayer, comentarios flotantes del chat sobre el video; solo existe dentro de RoomFullscreen y de la ventana flotante (PiP), con un DanmakuProfile
@@ -233,6 +233,8 @@ Android.** Ojo con `/auth/*` dentro de un comentario KDoc: en Kotlin `/*` abre u
 anidado y rompe la compilación (ya pasó una vez).
 
 ## Por dónde seguir
+
+**Biblioteca, Salas y selector de cintas (2026-12-04).** `HomeScreen.kt` muestra las salas recientes en «Mis salas» y los controles y la lista compacta de «Mis videos» en Biblioteca. `DriveTapes.kt` reúne la lógica de búsqueda, filtros y orden que comparten Biblioteca y el selector, además de las filas y tarjetas. `RoomScreen.kt` coloca la acción del anfitrión en la fila del chat, entre el mensaje y «Enviar», y abre `ChangeVideoDialog.kt` como panel inferior. [Cambios y pruebas](CHANGELOG.md#2026-12-04--biblioteca-salas-y-selector-de-cintas)
 
 **Copiar el enlace de la sala desde Android (2026-11-26).** Dentro de la sala, tocar el código o el icono de copiar junto a «Salir» guarda en el portapapeles el enlace web completo. La URL se construye a partir del servidor configurado y el código de sala. El título tiene una acción accesible y Android muestra la confirmación de copiado. Al tocar el enlace desde WhatsApp se abre la sala web. Para entrar desde la app se puede pegar el enlace en «Código o enlace».
 

@@ -67,7 +67,19 @@ class RoomPlayer(private val context: Context, driveClient: OkHttpClient) {
     private var loadedUrl: String? = null
 
     /** Subtítulo de la sala (URL absoluta del `.vtt`), o `null`. Sobrevive a `video-changed`, igual que en el server. */
-    private var subtitleUrl: String? = null
+    private var subtitleUrl by mutableStateOf<String?>(null)
+    val hasSubtitles: Boolean get() = subtitleUrl != null
+    var subtitlesEnabled by mutableStateOf(true)
+        private set
+
+    fun toggleSubtitles() {
+        subtitlesEnabled = !subtitlesEnabled
+        exo?.let { player ->
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
+                .build()
+        }
+    }
 
     /** El server confirmó que la persona es host (`host-status`): no sigue a nadie. Ver [setHostRole]. */
     private var isHostRole = false
@@ -506,6 +518,11 @@ class RoomPlayer(private val context: Context, driveClient: OkHttpClient) {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        if (!subtitlesEnabled) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        }
         p.addListener(listener)
         exo = p
         player = p

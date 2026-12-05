@@ -110,17 +110,19 @@ una sala sin cuenta).
 | `chat-message` | `{ system: bool, user?, text, replyTo?, isHost?, userId?, avatarId? }` | Mensajes nuevos (de otros, del sistema, o el propio reflejado) |
 | `chat-rate-limited` | `{ message }` | Solo a quien mandó de más, no se ve en el chat de nadie más |
 | `host-status` | `{ isHost: bool, hostToken: string\|null }` | Al hacer join, y cada vez que cambia el rol de host |
-| `room-data` | `{ videoFile, subtitleFile, position }` | Al hacer join — el estado actual del video para sincronizarse |
+| `room-data` | `{ videoFile, subtitleFile, position, source?, videoVersion?, videoTitle? }` | Tras un `join-room` válido, entrega el estado actual del video para sincronizarse |
 | `mute-status` | `{ muted: bool }` | Al ser muteado/desmuteado |
 | `viewer-count` | number | Cada vez que entra/sale alguien |
 | `viewer-list` | `Array<{ id, username, isHost, muted, buffering, avatarId? }>` *(verificado en `server.js`)* | Se re-emite en varios eventos (join, mute, buffering, etc.) |
 | `sync` | igual shape que el `sync` que manda el host | Retransmitido a todos menos al propio host |
-| `video-changed` | *(nuevo videoFile)* | Al cambiar de cinta |
+| `video-changed` | `{ videoFile, source?, videoVersion?, videoTitle? }` | Al cambiar la cinta para los participantes de la sala |
 | `subtitle-changed` | *(nuevo subtitleFile)* | Al subir un subtítulo nuevo |
 | `typing` | `{ username }` | Alguien está escribiendo |
 | `reaction` | emoji (string) | Retransmitido tal cual |
 | `kicked` | *(sin payload)* | Al ser expulsado — el server llama `disconnect(true)` justo después |
 | `server-restarting` | *(sin payload)* | El backend está por reiniciarse (graceful shutdown) — conviene mostrar un aviso y esperar la reconexión |
+
+Si falta `videoTitle`, Android muestra «Mi Drive» cuando `source` es `drive` y usa el nombre disponible en `videoFile` para los demás orígenes. En «Mis salas», el nombre de las cintas privadas se guarda como «Mi Drive».
 
 ---
 

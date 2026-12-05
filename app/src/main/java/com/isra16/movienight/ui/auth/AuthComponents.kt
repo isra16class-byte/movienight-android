@@ -198,6 +198,8 @@ fun GlassTextField(
     error: String?,
     enabled: Boolean = true,
     imeAction: ImeAction = ImeAction.Done,
+    leadingIcon: @Composable (() -> Unit)? = null,
+    trailingIcon: @Composable (() -> Unit)? = null,
     onAction: () -> Unit = {},
 ) {
     TextField(
@@ -205,6 +207,8 @@ fun GlassTextField(
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
         singleLine = true,
         enabled = enabled,
         isError = error != null,

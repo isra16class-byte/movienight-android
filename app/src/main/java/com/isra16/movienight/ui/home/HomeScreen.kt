@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -84,14 +87,15 @@ import com.isra16.movienight.net.ADMIN_NO_BROWSER_MESSAGE
 import com.isra16.movienight.net.DEFAULT_HOME_TAB
 import com.isra16.movienight.net.HomeTab
 import com.isra16.movienight.net.DriveAccount
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import com.isra16.movienight.ui.library.DriveFilters
-import com.isra16.movienight.ui.library.DriveSort
-import com.isra16.movienight.ui.library.DriveTapeCard
-import com.isra16.movienight.ui.library.driveTapes
+import com.isra16.movienight.ui.library.TapeFilters
+import com.isra16.movienight.ui.library.TapeSort
+import com.isra16.movienight.ui.library.LibraryListDivider
+import com.isra16.movienight.ui.library.LibraryListPanel
+import com.isra16.movienight.ui.library.LibraryTapeRow
+import com.isra16.movienight.ui.library.filterTapes
 import com.isra16.movienight.net.LibraryItem
 import com.isra16.movienight.net.LibrarySource
 import com.isra16.movienight.net.MAX_SIMPLE_PUT_LABEL
@@ -123,8 +127,6 @@ import com.isra16.movienight.ui.theme.LocalGlassColors
 import com.isra16.movienight.ui.upload.KeepScreenOn
 import com.isra16.movienight.ui.upload.rememberNotificationGate
 import com.isra16.movienight.ui.upload.UploadStatusBody
-import java.text.DateFormat
-import java.util.Date
 
 /**
  * Pantalla principal, con una barra inferior de cuatro pestañas (Fase 8, paso 4): Salas (unirse por código o link),
@@ -132,6 +134,7 @@ import java.util.Date
  * curso) y Perfil (cuenta, modo oscuro, administración y cerrar sesión). Arriba de cada pestaña va la tarjeta de
  * encabezado. El estado (subida, biblioteca, ventanas) vive aquí y no cambia con la pestaña.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     email: String,
@@ -145,8 +148,12 @@ fun HomeScreen(
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
     var openedDrive by rememberSaveable { mutableStateOf(false) }
     var driveBrowserError by remember { mutableStateOf(false) }
-    var driveQuery by rememberSaveable { mutableStateOf("") }
-    var driveSort by rememberSaveable { mutableStateOf(DriveSort.RECENT) }
+    var tapeQuery by rememberSaveable { mutableStateOf("") }
+    var tapeSource by rememberSaveable { mutableStateOf<LibrarySource?>(null) }
+    var tapeSort by rememberSaveable { mutableStateOf(TapeSort.RECENT) }
+    var showAddVideos by rememberSaveable { mutableStateOf(false) }
+    var showDeviceOptions by rememberSaveable { mutableStateOf(false) }
+    var showDriveSettings by rememberSaveable { mutableStateOf(false) }
     var confirmDriveChange by rememberSaveable { mutableStateOf(false) }
     val driveAvailable = DriveAuthorization(vm)
     var showUploadAndCreate by rememberSaveable { mutableStateOf(false) }
@@ -250,11 +257,11 @@ fun HomeScreen(
                     LazyColumn(
                         modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
                         contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (tab == HomeTab.LIBRARY) 0.dp else 12.dp),
                     ) {
                         // En Perfil no hay encabezado: su tarjeta ya muestra el avatar y el nombre y arranca arriba.
-                        if (showHomeHeader(tab)) {
-                            item {
+                        if (showHomeHeader(tab) && tab != HomeTab.LIBRARY) {
+                            item(key = "home-header") {
                                 HeaderCard(
                                     image = headerImage,
                                     avatarId = vm.myAvatarId,
@@ -267,61 +274,126 @@ fun HomeScreen(
                             HomeTab.ROOMS -> {
                                 item { JoinCard(vm, onOpenRoom) }
                                 item { MyRoomsCard(vm, onOpenRoom) }
+                                if (uploadState.isBusy()) {
+                                    item(key = "active-upload") {
+                                        UploadsCard(uploadState, {}, vm::cancelUpload, vm::retryUpload, vm::dismissUpload, onOpenRoom)
+                                    }
+                                }
                             }
                             HomeTab.LIBRARY -> {
                                 val catalog = vm.library
+                                val account = (catalog as? LibraryState.Loaded)?.driveAccount
                                 item {
-                                    LibraryCard(
-                                        library = vm.library,
-                                        upload = uploadState,
-                                        onRefresh = vm::refresh,
-                                        onPick = { askNotifications { pickVideo.launch(arrayOf("video/*")) } },
-                                        onPickAndCreateRoom = { showUploadAndCreate = true },
-                                        onCancel = vm::cancelUpload,
-                                        onRetry = vm::retryUpload,
-                                        onDismiss = vm::dismissUpload,
-                                        onOpenRoom = onOpenRoom,
-                                        onSelect = { item ->
-                                            vm.clearCreateRoomError()
-                                            selected = item
-                                        },
-                                    )
-                                }
-                                if (catalog is LibraryState.Loaded && catalog.driveStatus != null) {
-                                    val tapes = catalog.items.driveTapes(driveQuery, driveSort)
-                                    val hasTapes = catalog.items.any { it.source == LibrarySource.DRIVE }
-                                    item(key = "my-drive") {
-                                        HomeDriveSection(
-                                            status = catalog.driveStatus,
-                                            hasTapes = hasTapes,
-                                            account = catalog.driveAccount,
-                                            available = driveAvailable,
-                                            busy = vm.driveBusy,
-                                            error = vm.driveError,
-                                            message = vm.driveMessage,
-                                            browserError = driveBrowserError,
-                                            onConnect = { vm.connectDrive(replace = false) },
-                                            onAdd = vm::pickDriveVideos,
-                                            onChange = { confirmDriveChange = true },
-                                            onOpenBrowser = {
-                                                openedDrive = openInBrowser(context, vm.driveLibraryLink)
-                                                driveBrowserError = !openedDrive
-                                            },
+                                    HomeGlassCard(modifier = Modifier.padding(bottom = 12.dp), padding = 14.dp, spacing = 6.dp) {
+                                        val glass = LocalGlassColors.current
+                                        FlowRow(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                "Biblioteca",
+                                                modifier = Modifier.align(Alignment.CenterVertically),
+                                                style = MaterialTheme.typography.titleLarge,
+                                            )
+                                            TextButton(
+                                                onClick = { showAddVideos = true },
+                                                modifier = Modifier.align(Alignment.CenterVertically),
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = ButtonDefaults.textButtonColors(
+                                                    containerColor = glass.buttonFill,
+                                                    contentColor = glass.buttonContent,
+                                                ),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            ) {
+                                                Icon(painterResource(R.drawable.ic_library_add), contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Agregar videos")
+                                            }
+                                        }
+                                        TapeFilters(
+                                            tapeQuery, { tapeQuery = it },
+                                            tapeSource, { tapeSource = it },
+                                            tapeSort, { tapeSort = it },
                                         )
-                                    }
-                                    if (hasTapes) {
-                                        item(key = "my-drive-filters") {
-                                            HomeGlassCard {
-                                                DriveFilters(driveQuery, { driveQuery = it }, driveSort, { driveSort = it })
-                                                if (tapes.isEmpty()) Text("No hay cintas que coincidan con la búsqueda.")
+                                        if (catalog is LibraryState.Loaded && catalog.driveStatus != null) {
+                                            val driveStatus = when {
+                                                catalog.driveStatus == "error" -> "Mi Drive no responde por ahora"
+                                                catalog.driveStatus == "reconnect" -> "Mi Drive necesita reconexión"
+                                                account?.connected == true -> "Mi Drive conectado"
+                                                else -> "Mi Drive sin conectar"
+                                            }
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(driveStatus, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                                TextButton(
+                                                    onClick = { showDriveSettings = true },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                ) {
+                                                    Icon(painterResource(R.drawable.ic_library_settings), contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Gestionar", modifier = Modifier.clearAndSetSemantics { contentDescription = "Gestionar Mi Drive" })
+                                                }
+                                            }
+                                            if (vm.driveMessage != null || vm.driveError != null || driveBrowserError) {
+                                                Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                                                    vm.driveMessage?.let { Text(it) }
+                                                    vm.driveError?.let { ErrorText(it) }
+                                                    if (driveBrowserError) ErrorText("No se encontró un navegador para abrir Mi Drive.")
+                                                }
                                             }
                                         }
                                     }
-                                    items(tapes, key = { it.key }) { item ->
-                                        DriveTapeCard(item, "Crear sala", vm::driveThumbnail, !vm.driveBusy) {
-                                            vm.clearCreateRoomError()
-                                            selected = item
+                                }
+                                val tapes = (catalog as? LibraryState.Loaded)?.items
+                                    ?.filterTapes(tapeQuery, tapeSource, tapeSort).orEmpty()
+                                item(key = "library-catalog-header") {
+                                    LibraryListPanel(roundTop = true, roundBottom = tapes.isEmpty()) {
+                                        HomeListHeader(
+                                            title = "Mis videos",
+                                            refreshing = catalog is LibraryState.Loading,
+                                            onRefresh = vm::refresh,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        )
+                                        if (tapes.isNotEmpty()) {
+                                            LibraryListDivider()
+                                        } else {
+                                            Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                                                when (catalog) {
+                                                    LibraryState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                                    is LibraryState.Error -> ErrorText(catalog.message)
+                                                    is LibraryState.Loaded -> Text(
+                                                        when {
+                                                            catalog.items.isEmpty() -> "La biblioteca está vacía."
+                                                            tapeQuery.isNotBlank() -> "No hay cintas que coincidan con la búsqueda."
+                                                            else -> "No hay cintas de este origen."
+                                                        },
+                                                    )
+                                                }
+                                            }
                                         }
+                                    }
+                                }
+                                itemsIndexed(tapes, key = { _, tape -> tape.key }) { index, tape ->
+                                    LibraryTapeRow(
+                                        item = tape,
+                                        loadThumbnail = vm::driveThumbnail,
+                                        last = index == tapes.lastIndex,
+                                        enabled = tape.source != LibrarySource.DRIVE || !vm.driveBusy,
+                                    ) {
+                                        vm.clearCreateRoomError()
+                                        selected = tape
+                                    }
+                                }
+                                if (uploadState !is UploadState.Idle) item(key = "library-upload") {
+                                    Box(Modifier.padding(top = 12.dp)) {
+                                        UploadsCard(
+                                            uploadState,
+                                            { askNotifications { pickVideo.launch(arrayOf("video/*")) } },
+                                            vm::cancelUpload, vm::retryUpload, vm::dismissUpload, onOpenRoom,
+                                        )
                                     }
                                 }
                             }
@@ -367,6 +439,80 @@ fun HomeScreen(
                 }
             }
             HomeBottomBar(selected = tab, onSelect = { tabIndex = it.ordinal })
+        }
+
+        if (showDriveSettings) {
+            val catalog = vm.library as? LibraryState.Loaded
+            GlassDialog(
+                onDismissRequest = { showDriveSettings = false },
+                title = "Mi Drive",
+                confirmButton = { GlassLinkButton("Cerrar", enabled = true, onClick = { showDriveSettings = false }) },
+            ) {
+                HomeDriveSettings(
+                    status = catalog?.driveStatus,
+                    account = catalog?.driveAccount,
+                    available = driveAvailable,
+                    busy = vm.driveBusy,
+                    onConnect = {
+                        showDriveSettings = false
+                        vm.connectDrive(replace = false)
+                    },
+                    onChange = {
+                        showDriveSettings = false
+                        confirmDriveChange = true
+                    },
+                    onOpenBrowser = {
+                        showDriveSettings = false
+                        openedDrive = openInBrowser(context, vm.driveLibraryLink)
+                        driveBrowserError = !openedDrive
+                    },
+                )
+            }
+        }
+        if (showAddVideos) {
+            val catalog = vm.library as? LibraryState.Loaded
+            val drive = catalog?.driveAccount
+            GlassDialog(
+                onDismissRequest = { showAddVideos = false },
+                title = "Agregar videos",
+                confirmButton = { GlassLinkButton("Cerrar", enabled = true, onClick = { showAddVideos = false }) },
+            ) {
+                if (catalog?.driveStatus != null) {
+                    GlassButton("Google Drive", busy = vm.driveBusy, enabled = !vm.driveBusy, onClick = {
+                        showAddVideos = false
+                        when {
+                            driveAvailable && drive?.androidPicker == true && drive.connected -> vm.pickDriveVideos()
+                            driveAvailable && drive?.androidPicker == true -> vm.connectDrive(replace = false)
+                            else -> {
+                                openedDrive = openInBrowser(context, vm.driveLibraryLink)
+                                driveBrowserError = !openedDrive
+                            }
+                        }
+                    })
+                }
+                GlassButton("Dispositivo", busy = false, enabled = !uploadState.isBusy(), onClick = {
+                    showAddVideos = false
+                    showDeviceOptions = true
+                })
+            }
+        }
+        if (showDeviceOptions) {
+            GlassDialog(
+                onDismissRequest = { showDeviceOptions = false },
+                title = "Subir desde el dispositivo",
+                confirmButton = { GlassLinkButton("Cerrar", enabled = true, onClick = { showDeviceOptions = false }) },
+            ) {
+                val formats = UPLOAD_VIDEO_EXTENSIONS.joinToString(", ") { it.removePrefix(".").uppercase() }
+                Text("$formats · hasta $MAX_SIMPLE_PUT_LABEL", style = MaterialTheme.typography.bodySmall)
+                GlassButton("Subir y crear sala", busy = false, onClick = {
+                    showDeviceOptions = false
+                    showUploadAndCreate = true
+                })
+                GlassButton("Solo subir", busy = false, onClick = {
+                    showDeviceOptions = false
+                    askNotifications { pickVideo.launch(arrayOf("video/*")) }
+                })
+            }
         }
 
         // "Subir y crear sala": pide la contraseña (opcional) y recién después abre el selector de videos.
@@ -497,7 +643,7 @@ private fun HeaderCard(image: Painter?, avatarId: String?, name: String, onOpenP
 }
 
 private fun HomeTab.iconRes(): Int = when (this) {
-    HomeTab.ROOMS -> R.drawable.ic_nav_home
+    HomeTab.ROOMS -> R.drawable.ic_group
     HomeTab.LIBRARY -> R.drawable.ic_nav_library
     HomeTab.UPLOADS -> R.drawable.ic_upload
     HomeTab.PROFILE -> R.drawable.ic_person
@@ -848,7 +994,7 @@ private fun JoinCard(vm: HomeViewModel, onOpenRoom: (String) -> Unit) {
 
     // La acción principal de la pantalla: el campo y el botón en una sola fila.
     HomeGlassCard {
-        Text("Unirse a una sala", style = MaterialTheme.typography.titleMedium)
+        Text("Unirse a una sala", style = MaterialTheme.typography.titleLarge)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -885,18 +1031,7 @@ private fun MyRoomsCard(vm: HomeViewModel, onOpenRoom: (String) -> Unit) {
     // La hora se toma al cambiar la lista (o al volver a la pantalla): los "hace N min" se ponen al día con cada actualización.
     val now = remember(rooms) { System.currentTimeMillis() }
     HomeGlassCard {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Mis salas", style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = { vm.refreshRecentRooms(force = true) }, enabled = !vm.isCheckingRecentRooms) {
-                Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Actualizar")
-            }
-        }
+        HomeListHeader("Mis salas", vm.isCheckingRecentRooms, onRefresh = { vm.refreshRecentRooms(force = true) })
         if (rooms.isEmpty()) {
             Text(
                 "Aún no has entrado a ninguna sala. Usa un código o enlace para unirte.",
@@ -924,6 +1059,22 @@ private fun MyRoomsCard(vm: HomeViewModel, onOpenRoom: (String) -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeListHeader(title: String, refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRefresh, enabled = !refreshing) {
+            Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Actualizar")
         }
     }
 }
@@ -969,102 +1120,17 @@ private fun RecentRoomRow(item: RecentRoomItem, nowMillis: Long, onOpen: () -> U
     }
 }
 
-/**
- * Biblioteca y subida en un solo panel: título y "Actualizar", la subida (botones, o el avance si hay una en curso) y,
- * debajo, los videos como filas separadas por una línea fina (no una tarjeta por video). Tocar una fila abre "Crear sala".
- * Las filas no son perezosas: van todas dentro del panel (una biblioteca de decenas de videos no pesa; de cientos habría que revisarlo).
- */
 @Composable
-private fun LibraryCard(
-    library: LibraryState,
-    upload: UploadState,
-    onRefresh: () -> Unit,
-    onPick: () -> Unit,
-    onPickAndCreateRoom: () -> Unit,
-    onCancel: () -> Unit,
-    onRetry: () -> Unit,
-    onDismiss: () -> Unit,
-    onOpenRoom: (roomId: String) -> Unit,
-    onSelect: (LibraryItem) -> Unit,
-) {
-    HomeGlassCard {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Biblioteca", style = MaterialTheme.typography.titleLarge)
-            TextButton(onClick = onRefresh, enabled = library !is LibraryState.Loading) {
-                Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Actualizar")
-            }
-        }
-        UploadStatusBody(
-            state = upload,
-            idle = {
-                val formats = UPLOAD_VIDEO_EXTENSIONS.joinToString(", ") { it.removePrefix(".").uppercase() }
-                Text(
-                    "$formats · hasta $MAX_SIMPLE_PUT_LABEL",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                // Una sola acción principal; la otra, más discreta (en dos columnas "Subir y crear sala" no cabe en un teléfono angosto).
-                GlassButton("Subir y crear sala", busy = false, onClick = onPickAndCreateRoom)
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    GlassLinkButton("Solo subir (sin crear sala)", enabled = true, onClick = onPick, icon = painterResource(R.drawable.ic_cloud_upload))
-                }
-            },
-            onPick = onPick,
-            onCancel = onCancel,
-            onRetry = onRetry,
-            onDismiss = onDismiss,
-            onOpenRoom = onOpenRoom,
-        )
-        when (library) {
-            LibraryState.Loading -> Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            is LibraryState.Error -> {
-                ErrorText(library.message)
-                GlassButton("Reintentar", busy = false, onClick = onRefresh)
-            }
-            is LibraryState.Loaded -> {
-                val otherItems = library.items.filter { it.source != LibrarySource.DRIVE }
-                if (otherItems.isEmpty() && library.driveStatus == null) {
-                    Text("La biblioteca está vacía. Sube un video para crear una sala.")
-                }
-                otherItems.groupBy { it.source }.forEach { (source, items) ->
-                    if (source != null) Text(source.label, style = MaterialTheme.typography.titleSmall)
-                    items.forEach { item ->
-                        key(item.key) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-                            LibraryRow(item) { onSelect(item) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeDriveSection(
-    status: String,
-    hasTapes: Boolean,
+private fun HomeDriveSettings(
+    status: String?,
     account: DriveAccount?,
     available: Boolean,
     busy: Boolean,
-    error: String?,
-    message: String?,
-    browserError: Boolean,
     onConnect: () -> Unit,
-    onAdd: () -> Unit,
     onChange: () -> Unit,
     onOpenBrowser: () -> Unit,
 ) {
-    HomeGlassCard {
-        Text("Mi Drive", style = MaterialTheme.typography.titleLarge)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         account?.email?.let { email ->
             Text(if (account.connected) "Cuenta conectada · $email" else "Cuenta anterior · $email")
         }
@@ -1073,12 +1139,10 @@ private fun HomeDriveSection(
             status == "reconnect" -> Text("Vuelve a conectar Google Drive para usar tus cintas.")
             account?.connected != true && account?.email == null -> Text("Conecta Google Drive para importar tus MP4.")
         }
-        if (account?.connected == true && !hasTapes) Text("Todavía no hay cintas en Mi Drive.")
         if (available && account?.androidPicker == true) {
-            if (account.connected && account.email != null) {
-                GlassButton("Agregar videos", busy = busy, enabled = !busy, onClick = onAdd)
-            } else {
-                GlassButton("Conectar Google Drive", busy = busy, enabled = !busy, onClick = onConnect)
+            if (!account.connected) {
+                val label = if (account.email == null) "Conectar Google Drive" else "Volver a conectar Google Drive"
+                GlassButton(label, busy = busy, enabled = !busy, onClick = onConnect)
             }
             if (account.email != null) {
                 GlassLinkButton("Cambiar cuenta", enabled = !busy && account.roomCount == 0, onClick = onChange)
@@ -1089,41 +1153,6 @@ private fun HomeDriveSection(
             }
         }
         GlassLinkButton("Gestionar Mi Drive en el navegador", enabled = !busy, onClick = onOpenBrowser)
-        if (browserError) ErrorText("No se encontró un navegador para abrir Mi Drive.")
-        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-            if (message != null) Text(message)
-            if (error != null) ErrorText(error)
-        }
-    }
-}
-
-@Composable
-private fun LibraryRow(item: LibraryItem, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = item.available, role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(item.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val date = if (item.modifiedMillis > 0) {
-                " · " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(item.modifiedMillis))
-            } else {
-                ""
-            }
-            Text(
-                item.details + date,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        // La fila entera es el botón; el icono (con descripción para lectores de pantalla) deja todo el ancho al nombre.
-        Icon(
-            painterResource(R.drawable.ic_video_clip),
-            contentDescription = "Crear sala con este video",
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(32.dp),
-        )
     }
 }
 

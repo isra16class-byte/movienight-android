@@ -1,12 +1,14 @@
 package com.isra16.movienight
 
+import com.isra16.movienight.net.LibrarySource
+
 import com.isra16.movienight.net.formatFileSize
 import com.isra16.movienight.net.parseCreatedRoomId
 import com.isra16.movienight.net.parseLibrary
 import com.isra16.movienight.net.parseLibraryCatalog
-import com.isra16.movienight.ui.library.DriveSort
+import com.isra16.movienight.ui.library.TapeSort
 import com.isra16.movienight.ui.library.driveDuration
-import com.isra16.movienight.ui.library.driveTapes
+import com.isra16.movienight.ui.library.filterTapes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,14 +38,14 @@ class LibraryParsingTest {
         assertEquals("cuenta@example.test", catalog.driveAccount?.email)
         assertEquals(2, catalog.driveAccount?.roomCount)
         assertTrue(catalog.driveAccount?.androidPicker == true)
-        val recent = catalog.items.driveTapes("", DriveSort.RECENT)
+        val recent = catalog.items.filterTapes("", LibrarySource.DRIVE, TapeSort.RECENT)
         assertEquals(listOf("new", "old"), recent.map { it.id })
         assertEquals("1:02:03", driveDuration(recent.first().durationMs!!))
         assertTrue(recent.first().hasThumbnail)
         assertNull(recent.last().durationMs)
         assertFalse(recent.last().hasThumbnail)
-        assertEquals(listOf("old", "new"), catalog.items.driveTapes("", DriveSort.TITLE).map { it.id })
-        assertEquals(listOf("new"), catalog.items.driveTapes("  otra ", DriveSort.TITLE).map { it.id })
+        assertEquals(listOf("old", "new"), catalog.items.filterTapes("", LibrarySource.DRIVE, TapeSort.TITLE).map { it.id })
+        assertEquals(listOf("new"), catalog.items.filterTapes("  otra ", LibrarySource.DRIVE, TapeSort.TITLE).map { it.id })
     }
 
     @Test
