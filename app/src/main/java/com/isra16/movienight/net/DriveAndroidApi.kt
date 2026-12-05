@@ -36,6 +36,18 @@ internal class DriveAndroidApi(private val baseUrl: String, http: OkHttpClient) 
     suspend fun import(accessToken: String, ids: List<String>) =
         post("import", JSONObject().put("accessToken", accessToken).put("fileIds", JSONArray(ids)))
 
+    suspend fun remove(id: String): MovieNightApi.Result {
+        val request = Request.Builder().url(driveItemUrl(id))
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .delete()
+            .build()
+        return execute(request)
+    }
+
+    private fun driveItemUrl(id: String) = "$baseUrl/api/drive/items/".toHttpUrl().newBuilder()
+        .addPathSegment(id)
+        .build()
+
     private suspend fun post(operation: String, body: JSONObject): MovieNightApi.Result {
         val request = Request.Builder()
             .url("$baseUrl/api/drive/android/$operation")
@@ -43,20 +55,21 @@ internal class DriveAndroidApi(private val baseUrl: String, http: OkHttpClient) 
             .cacheControl(CacheControl.FORCE_NETWORK)
             .post(body.toString().toRequestBody(json))
             .build()
-        return withContext(Dispatchers.IO) {
-            try {
-                client.newCall(request).execute().use {
-                    MovieNightApi.Result(it.code, it.body?.string().orEmpty())
-                }
-            } catch (_: IOException) {
-                MovieNightApi.Result(-1, "")
+        return execute(request)
+    }
+
+    private suspend fun execute(request: Request): MovieNightApi.Result = withContext(Dispatchers.IO) {
+        try {
+            client.newCall(request).execute().use {
+                MovieNightApi.Result(it.code, it.body?.string().orEmpty())
             }
+        } catch (_: IOException) {
+            MovieNightApi.Result(-1, "")
         }
     }
 
     suspend fun thumbnail(id: String): Bitmap? = withContext(Dispatchers.IO) {
-        val url = (baseUrl + "/api/drive/items/").toHttpUrl().newBuilder()
-            .addPathSegment(id)
+        val url = driveItemUrl(id).newBuilder()
             .addPathSegment("thumbnail")
             .build()
         val request = Request.Builder().url(url)

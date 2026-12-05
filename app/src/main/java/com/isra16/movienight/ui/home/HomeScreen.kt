@@ -1,6 +1,7 @@
 package com.isra16.movienight.ui.home
 
 import android.annotation.SuppressLint
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -39,6 +40,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -94,6 +96,7 @@ import com.isra16.movienight.ui.library.TapeFilters
 import com.isra16.movienight.ui.library.TapeSort
 import com.isra16.movienight.ui.library.LibraryListDivider
 import com.isra16.movienight.ui.library.LibraryListPanel
+import com.isra16.movienight.ui.library.LibraryRemovalRow
 import com.isra16.movienight.ui.library.LibraryTapeRow
 import com.isra16.movienight.ui.library.filterTapes
 import com.isra16.movienight.net.LibraryItem
@@ -103,6 +106,7 @@ import com.isra16.movienight.net.MSG_PICK_VIDEO_FROM_PHONE
 import com.isra16.movienight.net.RecentRoomItem
 import com.isra16.movienight.net.UPLOAD_VIDEO_EXTENSIONS
 import com.isra16.movienight.net.UploadState
+import com.isra16.movienight.net.driveRemovalIds
 import com.isra16.movienight.net.homeTabAt
 import com.isra16.movienight.net.isBusy
 import com.isra16.movienight.net.recentRoomSubtitle
@@ -151,6 +155,9 @@ fun HomeScreen(
     var tapeQuery by rememberSaveable { mutableStateOf("") }
     var tapeSource by rememberSaveable { mutableStateOf<LibrarySource?>(null) }
     var tapeSort by rememberSaveable { mutableStateOf(TapeSort.RECENT) }
+    var selectingDriveRemoval by rememberSaveable(email) { mutableStateOf(false) }
+    var markedDriveIds by rememberSaveable(email) { mutableStateOf(arrayListOf<String>()) }
+    var confirmDriveRemoval by rememberSaveable(email) { mutableStateOf(false) }
     var showAddVideos by rememberSaveable { mutableStateOf(false) }
     var showDeviceOptions by rememberSaveable { mutableStateOf(false) }
     var showDriveSettings by rememberSaveable { mutableStateOf(false) }
@@ -214,6 +221,38 @@ fun HomeScreen(
     var tabIndex by rememberSaveable { mutableStateOf(DEFAULT_HOME_TAB.ordinal) }
     val tab = homeTabAt(tabIndex)
     val headerImage = rememberHeaderImage()
+    fun closeDriveRemoval() {
+        selectingDriveRemoval = false
+        markedDriveIds = arrayListOf()
+        confirmDriveRemoval = false
+    }
+    BackHandler(tab == HomeTab.LIBRARY && selectingDriveRemoval && !confirmDriveRemoval) {
+        closeDriveRemoval()
+    }
+    val removalIds = if (selectingDriveRemoval) {
+        driveRemovalIds((vm.library as? LibraryState.Loaded)?.items.orEmpty(), markedDriveIds.toSet()).toSet()
+    } else emptySet()
+    if (confirmDriveRemoval) {
+        GlassDialog(
+            onDismissRequest = { confirmDriveRemoval = false },
+            title = when (removalIds.size) {
+                0 -> "Quitar videos de Mi Drive"
+                1 -> "¿Quitar 1 video de Mi Drive?"
+                else -> "¿Quitar ${removalIds.size} videos de Mi Drive?"
+            },
+            confirmButton = {
+                GlassButton("Quitar", busy = false, enabled = removalIds.isNotEmpty() && !vm.driveBusy, onClick = {
+                    vm.removeDriveVideos(removalIds)
+                    closeDriveRemoval()
+                })
+            },
+            dismissButton = {
+                GlassLinkButton("Cancelar", enabled = true, onClick = { confirmDriveRemoval = false })
+            },
+        ) {
+            Text("Se quitarán de la biblioteca de MovieNight. Los MP4 seguirán en Google Drive.")
+        }
+    }
 
     // "Mis salas": se refresca al mostrar la pestaña Salas y cada vez que Home vuelve al frente (al salir de una sala, al volver de
     // otra app): el ON_RESUME de la actividad, como en RoomFullscreen. El ViewModel no repite la comprobación de red si se hizo hace
@@ -298,6 +337,7 @@ fun HomeScreen(
                                             )
                                             TextButton(
                                                 onClick = { showAddVideos = true },
+                                                enabled = !selectingDriveRemoval,
                                                 modifier = Modifier.align(Alignment.CenterVertically),
                                                 shape = RoundedCornerShape(12.dp),
                                                 colors = ButtonDefaults.textButtonColors(
@@ -315,6 +355,7 @@ fun HomeScreen(
                                             tapeQuery, { tapeQuery = it },
                                             tapeSource, { tapeSource = it },
                                             tapeSort, { tapeSort = it },
+                                            showOrigins = !selectingDriveRemoval,
                                         )
                                         if (catalog is LibraryState.Loaded && catalog.driveStatus != null) {
                                             val driveStatus = when {
@@ -331,6 +372,7 @@ fun HomeScreen(
                                                 Text(driveStatus, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                                 TextButton(
                                                     onClick = { showDriveSettings = true },
+                                                    enabled = !selectingDriveRemoval,
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                                 ) {
                                                     Icon(painterResource(R.drawable.ic_library_settings), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -348,8 +390,9 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-                                val tapes = (catalog as? LibraryState.Loaded)?.items
-                                    ?.filterTapes(tapeQuery, tapeSource, tapeSort).orEmpty()
+                                val items = (catalog as? LibraryState.Loaded)?.items.orEmpty()
+                                val visibleSource = if (selectingDriveRemoval) LibrarySource.DRIVE else tapeSource
+                                val tapes = items.filterTapes(tapeQuery, visibleSource, tapeSort)
                                 item(key = "library-catalog-header") {
                                     LibraryListPanel(roundTop = true, roundBottom = tapes.isEmpty()) {
                                         HomeListHeader(
@@ -357,7 +400,39 @@ fun HomeScreen(
                                             refreshing = catalog is LibraryState.Loading,
                                             onRefresh = vm::refresh,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                                        )
+                                        ) {
+                                            if (!selectingDriveRemoval && items.any { it.source == LibrarySource.DRIVE }) {
+                                                IconButton(
+                                                    enabled = !vm.driveBusy,
+                                                    onClick = { selectingDriveRemoval = true },
+                                                ) {
+                                                    Icon(
+                                                        painterResource(R.drawable.ic_library_trash),
+                                                        contentDescription = "Quitar videos de Mi Drive",
+                                                        modifier = Modifier.size(18.dp),
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (selectingDriveRemoval) {
+                                            Text(
+                                                "Selecciona los videos de Mi Drive que quieres quitar.",
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                            FlowRow(
+                                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                                horizontalArrangement = Arrangement.End,
+                                            ) {
+                                                TextButton(onClick = ::closeDriveRemoval) { Text("Cancelar") }
+                                                TextButton(
+                                                    onClick = { confirmDriveRemoval = true },
+                                                    enabled = removalIds.isNotEmpty() && !vm.driveBusy,
+                                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                ) { Text("Quitar (${removalIds.size})") }
+                                            }
+                                        }
                                         if (tapes.isNotEmpty()) {
                                             LibraryListDivider()
                                         } else {
@@ -378,14 +453,28 @@ fun HomeScreen(
                                     }
                                 }
                                 itemsIndexed(tapes, key = { _, tape -> tape.key }) { index, tape ->
-                                    LibraryTapeRow(
-                                        item = tape,
-                                        loadThumbnail = vm::driveThumbnail,
-                                        last = index == tapes.lastIndex,
-                                        enabled = tape.source != LibrarySource.DRIVE || !vm.driveBusy,
-                                    ) {
-                                        vm.clearCreateRoomError()
-                                        selected = tape
+                                    if (selectingDriveRemoval) {
+                                        LibraryRemovalRow(
+                                            item = tape,
+                                            loadThumbnail = vm::driveThumbnail,
+                                            last = index == tapes.lastIndex,
+                                            checked = tape.id in markedDriveIds,
+                                            enabled = !vm.driveBusy,
+                                        ) { checked ->
+                                            markedDriveIds = ArrayList(
+                                                if (checked) markedDriveIds + tape.id else markedDriveIds - tape.id,
+                                            )
+                                        }
+                                    } else {
+                                        LibraryTapeRow(
+                                            item = tape,
+                                            loadThumbnail = vm::driveThumbnail,
+                                            last = index == tapes.lastIndex,
+                                            enabled = tape.source != LibrarySource.DRIVE || !vm.driveBusy,
+                                        ) {
+                                            vm.clearCreateRoomError()
+                                            selected = tape
+                                        }
                                     }
                                 }
                                 if (uploadState !is UploadState.Idle) item(key = "library-upload") {
@@ -439,7 +528,10 @@ fun HomeScreen(
                     }
                 }
             }
-            HomeBottomBar(selected = tab, onSelect = { tabIndex = it.ordinal })
+            HomeBottomBar(selected = tab, onSelect = {
+                if (it != HomeTab.LIBRARY) closeDriveRemoval()
+                tabIndex = it.ordinal
+            })
         }
 
         if (showDriveSettings) {
@@ -1057,7 +1149,13 @@ private fun MyRoomsCard(vm: HomeViewModel, onOpenRoom: (String) -> Unit) {
 }
 
 @Composable
-private fun HomeListHeader(title: String, refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier) {
+private fun HomeListHeader(
+    title: String,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingAction: @Composable () -> Unit = {},
+) {
     Row(
         modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1069,6 +1167,7 @@ private fun HomeListHeader(title: String, refreshing: Boolean, onRefresh: () -> 
             Spacer(Modifier.width(6.dp))
             Text("Actualizar")
         }
+        trailingAction()
     }
 }
 

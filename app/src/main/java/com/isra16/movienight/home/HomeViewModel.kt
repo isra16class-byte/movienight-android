@@ -36,6 +36,7 @@ import com.isra16.movienight.net.apiErrorMessage
 import com.isra16.movienight.net.avatarChangeMessage
 import com.isra16.movienight.net.avatarIdFromMe
 import com.isra16.movienight.net.createRoomBody
+import com.isra16.movienight.net.driveRemovalIds
 import com.isra16.movienight.net.extractRoomId
 import com.isra16.movienight.net.interpretCreateRoom
 import com.isra16.movienight.net.isBusy
@@ -45,6 +46,7 @@ import com.isra16.movienight.net.parseJsonObject
 import com.isra16.movienight.net.parseLibrary
 import com.isra16.movienight.net.roomCheckFailedByNetwork
 import com.isra16.movienight.net.roomCheckStatus
+import com.isra16.movienight.net.removeDriveSelection
 import com.isra16.movienight.net.serverErrorMessage
 import com.isra16.movienight.net.toFollowUp
 import com.isra16.movienight.net.toItem
@@ -385,6 +387,37 @@ class HomeViewModel(app: Application, private val savedState: SavedStateHandle) 
         }
         endDriveAction(message = message, error = error)
         refresh()
+    }
+
+    internal fun removeDriveVideos(selectedIds: Set<String>) {
+        if (driveBusy) return
+        val items = (library as? LibraryState.Loaded)?.items.orEmpty()
+        val ids = driveRemovalIds(items, selectedIds)
+        if (ids.isEmpty()) return
+        beginDriveAction()
+        driveMessage = "Quitando videos de Mi Drive…"
+        viewModelScope.launch {
+            val result = removeDriveSelection(ids, driveApi::remove)
+            if (result.sessionExpired) container.session.refresh()
+            val message = when (result.removed) {
+                0 -> null
+                1 -> "Se quitó 1 video de Mi Drive."
+                else -> "Se quitaron ${result.removed} videos de Mi Drive."
+            }
+            val error = buildList {
+                when (result.inUse) {
+                    0 -> Unit
+                    1 -> add("1 video está en uso en una sala. Cambia la cinta o cierra la sala antes de quitarlo.")
+                    else -> add("${result.inUse} videos están en uso en salas. Cambia las cintas o cierra esas salas antes de quitarlos.")
+                }
+                if (result.sessionExpired) add("Tu sesión venció.")
+                else if (result.unconfirmed > 0) {
+                    add("Videos que no se pudieron confirmar como quitados: ${result.unconfirmed}.")
+                }
+            }.joinToString(" ").ifEmpty { null }
+            endDriveAction(message = message, error = error)
+            refresh()
+        }
     }
 
     private fun beginDriveAction() {

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +91,7 @@ internal fun TapeFilters(
     onSource: (LibrarySource?) -> Unit,
     sort: TapeSort,
     onSort: (TapeSort) -> Unit,
+    showOrigins: Boolean = true,
 ) {
     var showSort by remember { mutableStateOf(false) }
     val glass = LocalGlassColors.current
@@ -130,7 +134,7 @@ internal fun TapeFilters(
                 },
             )
         }
-        Row(
+        if (showOrigins) Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -228,6 +232,33 @@ internal fun LibraryTapeRow(
                     if (!actionFitsNextToTitle) createRoomButton()
                 }
                 if (actionFitsNextToTitle) createRoomButton()
+            }
+        }
+        if (!last) LibraryListDivider()
+    }
+}
+
+@Composable
+internal fun LibraryRemovalRow(
+    item: LibraryItem,
+    loadThumbnail: suspend (String) -> Bitmap?,
+    last: Boolean,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    LibraryListPanel(roundTop = false, roundBottom = last) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+            TapeThumbnail(item, loadThumbnail, Modifier.width(72.dp).height(40.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TapeDescription(item)
             }
         }
         if (!last) LibraryListDivider()
