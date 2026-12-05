@@ -20,7 +20,9 @@ fun localProp(name: String): String? =
     localProperties.getProperty(name)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
 
 val releaseBaseUrl = localProp("movienight.baseUrl") ?: "https://movienight.invalid"
-val debugBaseUrl = localProp("movienight.baseUrl.debug") ?: releaseBaseUrl
+val debugBaseUrl = providers.gradleProperty("movienight.baseUrl.debug").orNull
+    ?: localProp("movienight.baseUrl.debug")
+    ?: releaseBaseUrl
 
 android {
     namespace = "com.isra16.movienight"
@@ -80,12 +82,14 @@ dependencies {
     // Socket.IO 3.x/4.x (el backend usa 4.8.3). org.json ya viene con Android, se excluye el de la
     // librería para no duplicar clases. OkHttp se declara explícito (4.x) para usar su API Kotlin.
     implementation(libs.okhttp)
+    implementation(libs.google.play.services.auth)
     implementation(libs.socketio.client) {
         exclude(group = "org.json", module = "json")
     }
     // Fase 3: reproductor. exoplayer trae media3-common; ui trae el PlayerView (se usa sin sus controles:
     // los botones son de Compose, porque en la sala el host manda y los demás no pueden mover el video).
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.ui)
     // Fase 7B: MediaSession + notificación de reproducción (audio con la pantalla apagada). MISMA versión que el resto de
     // Media3 (1.10.1). Si el Sync marca un error de metadata de Kotlin, esta librería exige un Kotlin más nuevo: no usar.

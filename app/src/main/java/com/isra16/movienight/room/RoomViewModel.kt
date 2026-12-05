@@ -1,6 +1,7 @@
 package com.isra16.movienight.room
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -19,9 +20,17 @@ import com.isra16.movienight.home.LibraryState
 import com.isra16.movienight.home.fetchLibrary
 import com.isra16.movienight.notify.PlaybackControls
 import com.isra16.movienight.net.ChatMessage
+import com.isra16.movienight.net.DrivePlayback
+import com.isra16.movienight.net.HostReference
+import com.isra16.movienight.net.RoomPosition
+import com.isra16.movienight.net.estimateHostPosition
+import com.isra16.movienight.net.hostReferenceFrom
+import com.isra16.movienight.net.updateHostReference
+import com.isra16.movienight.net.acceptsVideoSync
 import com.isra16.movienight.net.FollowUpOutcome
 import com.isra16.movienight.net.JoinParams
 import com.isra16.movienight.net.LibraryItem
+import com.isra16.movienight.net.LibrarySource
 import com.isra16.movienight.net.ModerationAction
 import com.isra16.movienight.net.ModerationCheck
 import com.isra16.movienight.net.PendingModerations
@@ -100,6 +109,8 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
     private val container = (app as MovieNightApp).container
     private val baseUrl = container.baseUrl
 
+    internal suspend fun driveThumbnail(id: String) = container.driveAndroid.thumbnail(id)
+
     val roomId: String = savedStateHandle.get<String>(ROOM_ID_ARG).orEmpty()
     val roomLink: String get() = "$baseUrl/room/$roomId"
 
@@ -115,8 +126,23 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
     private val events = Channel<RoomEvent>(Channel.UNLIMITED)
     private val roomSocket = RoomSocket(container.socketClient) { events.trySend(it) }
 
+    private val drivePlayback = DrivePlayback(baseUrl, roomId)
+    private var driveJob: Job? = null
+    private var driveTicket: String? = null
+    private var drivePosition: HostReference? = null
+    private var driveVideo = false
+    private var videoVersion: Long? = null
+
     /** El reproductor de la sala: vive acá para sobrevivir a rotar el teléfono y se libera en [onCleared]. */
-    val player = RoomPlayer(app)
+    val player = RoomPlayer(app, drivePlayback.client).apply {
+        onRetryDrivePlayback = {
+            if (driveVideo && isConnected) {
+                waitForDrivePlayback()
+                roomSocket.requestDrivePlayback()
+            }
+            driveVideo
+        }
+    }
 
     private var passwordProtected = false
     private var lastTypingSentAt = 0L
@@ -289,7 +315,8 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
     private fun emitSync(msg: SyncMessage) {
         if (!canEmitSync(isHost, isConnected)) return
         Log.d(SYNC_TAG, "emito ${msg.type.wire} t=${msg.timeMs}ms paused=${msg.paused}")
-        roomSocket.sendSync(msg)
+        if (driveVideo) drivePosition = updateHostReference(drivePosition, msg, SystemClock.elapsedRealtime())
+        roomSocket.sendSync(msg, videoVersion)
     }
 
     /**
@@ -421,7 +448,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
         changeVideoError = null
         viewModelScope.launch {
             try {
-                when (val outcome = postChangeVideo(item.filename)) {
+                when (val outcome = postChangeVideo(item.id, item.source)) {
                     is FollowUpOutcome.Done -> showChangeVideo = false
                     is FollowUpOutcome.Failed -> {
                         changeVideoError = outcome.failure.message
@@ -455,14 +482,14 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
      * host (ver `net/RoomVideoLogic.kt`): con una sala con dueño que no somos nosotros contesta 403 aunque
      * ahora seamos host. Los demás se enteran por `video-changed`, que llega a toda la sala, a nosotros también.
      */
-    private suspend fun postChangeVideo(key: String): FollowUpOutcome {
+    private suspend fun postChangeVideo(key: String, source: LibrarySource? = null): FollowUpOutcome {
         // La subida pudo tardar: si mientras tanto el host pasó a ser otro, no se le pisa el video.
         if (!isHost) {
             return FollowUpOutcome.Failed(
                 RoomVideoFailure("Ya no eres el host de la sala, así que el video no se cambió.", canRetry = false),
             )
         }
-        val result = container.api.postJson(baseUrl, changeVideoPath(roomId), changeVideoBody(key, hostToken))
+        val result = container.api.postJson(baseUrl, changeVideoPath(roomId), changeVideoBody(key, hostToken, source))
         if (isSessionExpired(result.code)) container.session.refresh()
         return interpretChangeVideo(result.code, result.body).toFollowUp()
     }
@@ -535,6 +562,10 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
                 Log.d(SYNC_TAG, "socket desconectado: ${event.reason}")
                 isConnected = false
                 restart = restart.onDisconnected()
+                if (driveVideo) {
+                    clearDriveAccess()
+                    player.waitForDrivePlayback()
+                }
                 // El rol vale por socket: al reconectar el server vuelve a mandar `host-status`. Hasta entonces no hay rol confirmado.
                 isHost = false
                 hostToken = null
@@ -556,6 +587,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
                 val afterRestart = restart.isRejoining
                 clearRestart()
                 roomSocket.disconnect()
+                clearDriveAccess()
                 player.clear()
                 isConnected = false
                 phase = if (passwordProtected && isRoomPasswordError(event.message)) {
@@ -592,7 +624,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
                 markJoined()
             }
             is RoomEvent.RoomData -> {
-                videoName = videoDisplayName(event.videoFile)
+                videoName = if (event.drive) "Mi Drive" else videoDisplayName(event.videoFile)
                 // "Mis salas" (Home): `room-data` es lo último que manda el server al aceptar el `join-room`, así que una sala a la que se
                 // falló la contraseña no llega acá. También llega al reconectar: el registro es un upsert (no duplica, actualiza la hora).
                 (container.session.state.value as? SessionState.LoggedIn)?.let {
@@ -607,20 +639,32 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
                 val (nextRestart, afterRestart) = restart.onJoined()
                 if (afterRestart) restartJob?.cancel()
                 restart = nextRestart
-                player.load(resolveVideoUrl(baseUrl, event.videoFile), force = false, start = event.position, afterRestart = afterRestart)
+                loadRoomVideo(event.videoFile, event.drive, event.videoVersion, event.position, false, afterRestart)
                 markJoined()
             }
             is RoomEvent.VideoChanged -> {
                 // El host cambió la cinta: se recarga siempre y arranca en pausa desde el principio.
-                videoName = videoDisplayName(event.videoFile)
-                player.load(resolveVideoUrl(baseUrl, event.videoFile), force = true)
+                videoName = if (event.drive) "Mi Drive" else videoDisplayName(event.videoFile)
+                loadRoomVideo(event.videoFile, event.drive, event.videoVersion, null, true)
+            }
+            is RoomEvent.DrivePlaybackOffer -> exchangeDriveOffer(event)
+            is RoomEvent.DrivePlaybackError -> if (driveVideo && event.videoVersion == videoVersion) {
+                val message = when (event.reason) {
+                    "unavailable" -> "La cinta de Mi Drive no está disponible. El dueño puede volver a conectar Google Drive."
+                    "changed" -> "La cinta cambió en Google Drive. El dueño puede volver a elegirla."
+                    else -> "No se pudo leer el video de Mi Drive. Inténtalo de nuevo."
+                }
+                failDrivePlayback(message)
             }
             // El host subió un subtítulo nuevo: se aplica a todos (también al host, que lo ve igual).
             is RoomEvent.SubtitleChanged -> player.setSubtitle(resolveSubtitleUrl(baseUrl, event.subtitleFile))
             // El server solo retransmite `sync` a quien no es host; igual se descarta si somos host (p. ej. durante
             // un traspaso), para no pelear con los controles locales. Aplicarlo no emite nada (ningún listener del
             // ExoPlayer emite `sync`): un seek que viene del server no puede rebotar de vuelta.
-            is RoomEvent.Sync -> if (!isHost) {
+            is RoomEvent.Sync -> if (!isHost && acceptsVideoSync(videoVersion, event.videoVersion, driveVideo)) {
+                if (driveVideo) {
+                    drivePosition = updateHostReference(drivePosition, event.message, SystemClock.elapsedRealtime())
+                }
                 Log.d(SYNC_TAG, "recibo ${event.message.type.wire} t=${event.message.timeMs}ms paused=${event.message.paused}")
                 player.applySync(event.message)
             }
@@ -637,6 +681,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
             RoomEvent.Kicked -> {
                 clearRestart()
                 roomSocket.disconnect()
+                clearDriveAccess()
                 player.clear()
                 isConnected = false
                 // Ya no estamos en la sala: nada del rol ni de la lista de antes tiene que quedar a la vista.
@@ -660,6 +705,65 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
                 }
             }
         }
+    }
+
+    private fun loadRoomVideo(
+        videoFile: String?, drive: Boolean, version: Long?, position: RoomPosition?, force: Boolean, afterRestart: Boolean = false,
+    ) {
+        driveVideo = drive
+        videoVersion = version
+        if (drive) {
+            drivePosition = hostReferenceFrom(position ?: RoomPosition(0L, paused = true), SystemClock.elapsedRealtime())
+            waitForDrivePlayback()
+        } else {
+            clearDriveAccess()
+            drivePosition = null
+            player.load(resolveVideoUrl(baseUrl, videoFile), force, position, afterRestart)
+        }
+    }
+
+    private fun waitForDrivePlayback() {
+        clearDriveAccess()
+        player.waitForDrivePlayback()
+        driveJob = viewModelScope.launch {
+            delay(DRIVE_OFFER_TIMEOUT_MS)
+            failDrivePlayback("No llegó el permiso de reproducción de Mi Drive. Inténtalo de nuevo.")
+        }
+    }
+
+    private fun exchangeDriveOffer(offer: RoomEvent.DrivePlaybackOffer) {
+        if (!driveVideo || !isConnected || offer.videoVersion != videoVersion ||
+            offer.socketId != roomSocket.socketId || offer.ticket == driveTicket
+        ) return
+        driveJob?.cancel()
+        driveTicket = offer.ticket
+        driveJob = viewModelScope.launch {
+            val grant = drivePlayback.exchange(offer)
+            if (!isConnected || offer.videoVersion != videoVersion || offer.socketId != roomSocket.socketId) return@launch
+            if (grant == null) {
+                failDrivePlayback("No se pudo obtener el permiso de Mi Drive. Inténtalo de nuevo.")
+                return@launch
+            }
+            val position = drivePosition
+            val start = if (position == null) RoomPosition(0L, paused = true) else RoomPosition(
+                timeMs = if (isHost) position.timeMs else estimateHostPosition(position, SystemClock.elapsedRealtime()),
+                paused = position.playing != true,
+            )
+            drivePlayback.activate(grant)
+            player.load(grant.url.toString(), force = true, start = start, drive = true)
+        }
+    }
+
+    private fun failDrivePlayback(message: String) {
+        clearDriveAccess()
+        player.failDrivePlayback(message)
+    }
+
+    private fun clearDriveAccess() {
+        driveJob?.cancel()
+        driveJob = null
+        driveTicket = null
+        drivePlayback.clear()
     }
 
     private fun clearRestart() {
@@ -696,6 +800,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
         // Primero el servicio de audio (Fase 7B), antes de soltar el reproductor: sin notificación zombi.
         container.playbackBridge.stop(this)
         flow.release()
+        clearDriveAccess()
         player.release()
         roomSocket.disconnect()
         events.close()
@@ -714,6 +819,7 @@ class RoomViewModel(app: Application, savedStateHandle: SavedStateHandle) : Andr
         private const val TYPING_THROTTLE_MS = 2_000L
         private const val TYPING_VISIBLE_MS = 3_000L
         private const val NOTICE_MS = 4_000L
+        private const val DRIVE_OFFER_TIMEOUT_MS = 12_000L
 
         /** Cuánto se espera ver reflejada una acción de moderación en `viewer-list` antes de avisar que no se confirmó. */
         private const val MODERATION_CONFIRM_MS = 5_000L

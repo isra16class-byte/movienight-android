@@ -83,13 +83,22 @@ import com.isra16.movienight.home.LibraryState
 import com.isra16.movienight.net.ADMIN_NO_BROWSER_MESSAGE
 import com.isra16.movienight.net.DEFAULT_HOME_TAB
 import com.isra16.movienight.net.HomeTab
+import com.isra16.movienight.net.DriveAccount
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.isra16.movienight.ui.library.DriveFilters
+import com.isra16.movienight.ui.library.DriveSort
+import com.isra16.movienight.ui.library.DriveTapeCard
+import com.isra16.movienight.ui.library.driveTapes
 import com.isra16.movienight.net.LibraryItem
+import com.isra16.movienight.net.LibrarySource
 import com.isra16.movienight.net.MAX_SIMPLE_PUT_LABEL
 import com.isra16.movienight.net.MSG_PICK_VIDEO_FROM_PHONE
 import com.isra16.movienight.net.RecentRoomItem
 import com.isra16.movienight.net.UPLOAD_VIDEO_EXTENSIONS
 import com.isra16.movienight.net.UploadState
-import com.isra16.movienight.net.formatFileSize
 import com.isra16.movienight.net.homeTabAt
 import com.isra16.movienight.net.isBusy
 import com.isra16.movienight.net.recentRoomSubtitle
@@ -134,7 +143,31 @@ fun HomeScreen(
     vm: HomeViewModel = viewModel(),
 ) {
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
+    var openedDrive by rememberSaveable { mutableStateOf(false) }
+    var driveBrowserError by remember { mutableStateOf(false) }
+    var driveQuery by rememberSaveable { mutableStateOf("") }
+    var driveSort by rememberSaveable { mutableStateOf(DriveSort.RECENT) }
+    var confirmDriveChange by rememberSaveable { mutableStateOf(false) }
+    val driveAvailable = DriveAuthorization(vm)
     var showUploadAndCreate by rememberSaveable { mutableStateOf(false) }
+
+    if (confirmDriveChange) {
+        GlassDialog(
+            onDismissRequest = { confirmDriveChange = false },
+            title = "¿Cambiar la cuenta de Google?",
+            confirmButton = {
+                GlassButton("Cambiar cuenta", busy = false, onClick = {
+                    confirmDriveChange = false
+                    vm.connectDrive(replace = true)
+                })
+            },
+            dismissButton = {
+                GlassLinkButton("Cancelar", enabled = true, onClick = { confirmDriveChange = false })
+            },
+        ) {
+            Text("Se desconectará la cuenta actual al continuar. Si eliges otra cuenta, Mi Drive mostrará la biblioteca de esa cuenta.")
+        }
+    }
 
     // Selector de documentos del sistema (SAF): no pide permisos de almacenamiento, la persona le da
     // acceso a ESE archivo al elegirlo. "video/*" muestra solo videos; el tipo exacto se valida después.
@@ -181,7 +214,13 @@ fun HomeScreen(
     LaunchedEffect(tab) { if (tab == HomeTab.ROOMS) vm.refreshRecentRooms() }
     DisposableEffect(lifecycleActivity, tab) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && tab == HomeTab.ROOMS) vm.refreshRecentRooms()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (tab == HomeTab.ROOMS) vm.refreshRecentRooms()
+                if (openedDrive) {
+                    openedDrive = false
+                    vm.refresh()
+                }
+            }
         }
         lifecycleActivity?.lifecycle?.addObserver(observer)
         onDispose { lifecycleActivity?.lifecycle?.removeObserver(observer) }
@@ -229,22 +268,62 @@ fun HomeScreen(
                                 item { JoinCard(vm, onOpenRoom) }
                                 item { MyRoomsCard(vm, onOpenRoom) }
                             }
-                            HomeTab.LIBRARY -> item {
-                                LibraryCard(
-                                    library = vm.library,
-                                    upload = uploadState,
-                                    onRefresh = vm::refresh,
-                                    onPick = { askNotifications { pickVideo.launch(arrayOf("video/*")) } },
-                                    onPickAndCreateRoom = { showUploadAndCreate = true },
-                                    onCancel = vm::cancelUpload,
-                                    onRetry = vm::retryUpload,
-                                    onDismiss = vm::dismissUpload,
-                                    onOpenRoom = onOpenRoom,
-                                    onSelect = { item ->
-                                        vm.clearCreateRoomError()
-                                        selected = item
-                                    },
-                                )
+                            HomeTab.LIBRARY -> {
+                                val catalog = vm.library
+                                item {
+                                    LibraryCard(
+                                        library = vm.library,
+                                        upload = uploadState,
+                                        onRefresh = vm::refresh,
+                                        onPick = { askNotifications { pickVideo.launch(arrayOf("video/*")) } },
+                                        onPickAndCreateRoom = { showUploadAndCreate = true },
+                                        onCancel = vm::cancelUpload,
+                                        onRetry = vm::retryUpload,
+                                        onDismiss = vm::dismissUpload,
+                                        onOpenRoom = onOpenRoom,
+                                        onSelect = { item ->
+                                            vm.clearCreateRoomError()
+                                            selected = item
+                                        },
+                                    )
+                                }
+                                if (catalog is LibraryState.Loaded && catalog.driveStatus != null) {
+                                    val tapes = catalog.items.driveTapes(driveQuery, driveSort)
+                                    val hasTapes = catalog.items.any { it.source == LibrarySource.DRIVE }
+                                    item(key = "my-drive") {
+                                        HomeDriveSection(
+                                            status = catalog.driveStatus,
+                                            hasTapes = hasTapes,
+                                            account = catalog.driveAccount,
+                                            available = driveAvailable,
+                                            busy = vm.driveBusy,
+                                            error = vm.driveError,
+                                            message = vm.driveMessage,
+                                            browserError = driveBrowserError,
+                                            onConnect = { vm.connectDrive(replace = false) },
+                                            onAdd = vm::pickDriveVideos,
+                                            onChange = { confirmDriveChange = true },
+                                            onOpenBrowser = {
+                                                openedDrive = openInBrowser(context, vm.driveLibraryLink)
+                                                driveBrowserError = !openedDrive
+                                            },
+                                        )
+                                    }
+                                    if (hasTapes) {
+                                        item(key = "my-drive-filters") {
+                                            HomeGlassCard {
+                                                DriveFilters(driveQuery, { driveQuery = it }, driveSort, { driveSort = it })
+                                                if (tapes.isEmpty()) Text("No hay cintas que coincidan con la búsqueda.")
+                                            }
+                                        }
+                                    }
+                                    items(tapes, key = { it.key }) { item ->
+                                        DriveTapeCard(item, "Crear sala", vm::driveThumbnail, !vm.driveBusy) {
+                                            vm.clearCreateRoomError()
+                                            selected = item
+                                        }
+                                    }
+                                }
                             }
                             HomeTab.UPLOADS -> item {
                                 UploadsCard(
@@ -314,7 +393,9 @@ fun HomeScreen(
         selected?.let { item ->
             CreateRoomDialog(
                 title = "Crear sala",
-                subtitle = item.displayName,
+                subtitle = item.displayName + if (item.source == LibrarySource.DRIVE) {
+                    "\nLos invitados admitidos podrán ver esta cinta privada en la sala."
+                } else "",
                 confirmLabel = "Crear sala",
                 busy = vm.isCreatingRoom,
                 error = vm.createRoomError,
@@ -948,16 +1029,15 @@ private fun LibraryCard(
                 ErrorText(library.message)
                 GlassButton("Reintentar", busy = false, onClick = onRefresh)
             }
-            is LibraryState.Loaded -> if (library.items.isEmpty()) {
-                Text(
-                    "La biblioteca está vacía. Sube un video aquí o desde la web para crear una sala.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(Modifier.fillMaxWidth()) {
-                    library.items.forEach { item ->
-                        key(item.filename) {
+            is LibraryState.Loaded -> {
+                val otherItems = library.items.filter { it.source != LibrarySource.DRIVE }
+                if (otherItems.isEmpty() && library.driveStatus == null) {
+                    Text("La biblioteca está vacía. Sube un video para crear una sala.")
+                }
+                otherItems.groupBy { it.source }.forEach { (source, items) ->
+                    if (source != null) Text(source.label, style = MaterialTheme.typography.titleSmall)
+                    items.forEach { item ->
+                        key(item.key) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                             LibraryRow(item) { onSelect(item) }
                         }
@@ -969,9 +1049,58 @@ private fun LibraryCard(
 }
 
 @Composable
+private fun HomeDriveSection(
+    status: String,
+    hasTapes: Boolean,
+    account: DriveAccount?,
+    available: Boolean,
+    busy: Boolean,
+    error: String?,
+    message: String?,
+    browserError: Boolean,
+    onConnect: () -> Unit,
+    onAdd: () -> Unit,
+    onChange: () -> Unit,
+    onOpenBrowser: () -> Unit,
+) {
+    HomeGlassCard {
+        Text("Mi Drive", style = MaterialTheme.typography.titleLarge)
+        account?.email?.let { email ->
+            Text(if (account.connected) "Cuenta conectada · $email" else "Cuenta anterior · $email")
+        }
+        when {
+            status == "error" -> Text("Mi Drive no responde por ahora.")
+            status == "reconnect" -> Text("Vuelve a conectar Google Drive para usar tus cintas.")
+            account?.connected != true && account?.email == null -> Text("Conecta Google Drive para importar tus MP4.")
+        }
+        if (account?.connected == true && !hasTapes) Text("Todavía no hay cintas en Mi Drive.")
+        if (available && account?.androidPicker == true) {
+            if (account.connected && account.email != null) {
+                GlassButton("Agregar videos", busy = busy, enabled = !busy, onClick = onAdd)
+            } else {
+                GlassButton("Conectar Google Drive", busy = busy, enabled = !busy, onClick = onConnect)
+            }
+            if (account.email != null) {
+                GlassLinkButton("Cambiar cuenta", enabled = !busy && account.roomCount == 0, onClick = onChange)
+                if (account.roomCount > 0) Text(
+                    "Para cambiar de cuenta, cambia la cinta o cierra las salas que usan Mi Drive.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        GlassLinkButton("Gestionar Mi Drive en el navegador", enabled = !busy, onClick = onOpenBrowser)
+        if (browserError) ErrorText("No se encontró un navegador para abrir Mi Drive.")
+        Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+            if (message != null) Text(message)
+            if (error != null) ErrorText(error)
+        }
+    }
+}
+
+@Composable
 private fun LibraryRow(item: LibraryItem, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable(enabled = item.available, role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -983,7 +1112,7 @@ private fun LibraryRow(item: LibraryItem, onClick: () -> Unit) {
                 ""
             }
             Text(
-                formatFileSize(item.sizeBytes) + date,
+                item.details + date,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

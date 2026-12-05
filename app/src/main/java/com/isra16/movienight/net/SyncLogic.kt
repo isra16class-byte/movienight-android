@@ -73,6 +73,9 @@ fun parseRoomPosition(obj: JSONObject?): RoomPosition? {
     return RoomPosition(timeMs, paused = obj.opt("paused") as? Boolean ?: true)
 }
 
+internal fun acceptsVideoSync(current: Long?, incoming: Long?, drive: Boolean): Boolean =
+    if (drive) current != null && incoming == current else incoming == null || incoming == current
+
 // --- Corrección de desfase -------------------------------------------------------------------
 //
 // "Desfase" = posición del host menos posición local: positivo = la app va atrasada.
@@ -260,11 +263,12 @@ fun progressFraction(positionMs: Long, durationMs: Long): Float =
 const val HEARTBEAT_INTERVAL_MS = 4_000L
 
 /** Payload de un `sync` que emite el host: `time` en segundos; `paused` solo en el heartbeat. */
-fun toSyncPayload(msg: SyncMessage): JSONObject {
+fun toSyncPayload(msg: SyncMessage, videoVersion: Long? = null): JSONObject {
     val payload = JSONObject()
         .put("type", msg.type.wire)
         .put("time", msg.timeMs.coerceAtLeast(0L) / 1000.0)
     if (msg.type == SyncType.HEARTBEAT && msg.paused != null) payload.put("paused", msg.paused)
+    videoVersion?.let { payload.put("videoVersion", it) }
     return payload
 }
 

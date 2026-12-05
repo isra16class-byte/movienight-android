@@ -17,6 +17,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import okhttp3.OkHttpClient
 import com.isra16.movienight.net.HostReference
 import com.isra16.movienight.net.RoomPosition
 import com.isra16.movienight.net.SyncMessage
@@ -52,7 +55,13 @@ import kotlin.math.roundToInt
  * server es el del buffering ([onBufferingChange]), que no mueve el video de nadie. El de las pausas del sistema
  * ([onSystemPause], 7B) solo avisa al [RoomViewModel], que es quien emite.
  */
-class RoomPlayer(private val context: Context) {
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class RoomPlayer(private val context: Context, driveClient: OkHttpClient) {
+    private val driveMediaFactory by lazy { DefaultMediaSourceFactory(OkHttpDataSource.Factory(driveClient)) }
+    private var privateDrive = false
+    var awaitingDrivePlayback by mutableStateOf(false)
+        private set
+    var onRetryDrivePlayback: (() -> Boolean)? = null
 
     private var exo: ExoPlayer? = null
     private var loadedUrl: String? = null
@@ -166,7 +175,10 @@ class RoomPlayer(private val context: Context) {
      * quedado en error (típico con videos en disco: los sirve el mismo server que se reinició), se vuelve a preparar
      * en lugar de dejarlo trabado: ExoPlayer no reintenta solo después de un error de red.
      */
-    fun load(url: String?, force: Boolean, start: RoomPosition? = null, afterRestart: Boolean = false) {
+    fun load(
+        url: String?, force: Boolean, start: RoomPosition? = null, afterRestart: Boolean = false, drive: Boolean = false,
+    ) {
+        awaitingDrivePlayback = false
         if (!force && url != null && start != null && url == loadedUrl && error != null) {
             reloadAfterError(url, start, afterRestart)
             return
@@ -177,6 +189,7 @@ class RoomPlayer(private val context: Context) {
             return
         }
         loadedUrl = url
+        privateDrive = drive
         error = null
         lastHardSeekAt = 0L
         hostRef = start?.let { hostReferenceFrom(it, SystemClock.elapsedRealtime()) }
@@ -197,7 +210,7 @@ class RoomPlayer(private val context: Context) {
         val p = exo ?: createPlayer()
         p.playWhenReady = start?.paused == false
         p.setPlaybackSpeed(1f)
-        p.setMediaItem(buildMediaItem(url), start?.timeMs ?: 0L)
+        setMedia(p, url, start?.timeMs ?: 0L)
         p.prepare()
         hasVideo = true
     }
@@ -237,9 +250,18 @@ class RoomPlayer(private val context: Context) {
         positionMs = at
         p.playWhenReady = plan.playWhenReady
         p.setPlaybackSpeed(1f)
-        p.setMediaItem(buildMediaItem(url), at)
+        setMedia(p, url, at)
         p.prepare()
         Log.d(TAG, "recargo el video tras un error (reinicio=$afterRestart): retomo en ${at}ms paused=${!plan.playWhenReady}")
+    }
+
+    private fun setMedia(player: ExoPlayer, url: String, positionMs: Long) {
+        val item = buildMediaItem(url)
+        if (privateDrive) {
+            player.setMediaSource(driveMediaFactory.createMediaSource(item), positionMs)
+        } else {
+            player.setMediaItem(item, positionMs)
+        }
     }
 
     private fun buildMediaItem(url: String): MediaItem {
@@ -273,7 +295,7 @@ class RoomPlayer(private val context: Context) {
         val p = exo ?: return
         val video = loadedUrl ?: return
         if (!hasVideo) return
-        p.setMediaItem(buildMediaItem(video), p.currentPosition)
+        setMedia(p, video, p.currentPosition)
         p.prepare()
         if (!isHostRole) resyncPending = true
     }
@@ -350,7 +372,20 @@ class RoomPlayer(private val context: Context) {
     }
 
     /** Quita la cinta y detiene el sonido (cuando se sale de la sala sin cerrar el ViewModel todavía). */
-    fun clear() = load(null, force = false)
+    fun clear() {
+        load(null, force = false)
+        error = null
+    }
+
+    fun waitForDrivePlayback() {
+        clear()
+        awaitingDrivePlayback = true
+    }
+
+    fun failDrivePlayback(message: String) {
+        clear()
+        error = message
+    }
 
     /**
      * Play/pause de la persona (solo la usa quien es host). Devuelve el `sync` que hay que emitir (`pause` o
@@ -440,6 +475,7 @@ class RoomPlayer(private val context: Context) {
 
     /** Vuelve a intentar cargar el video tras un error (conserva la posición). */
     fun retry() {
+        if (onRetryDrivePlayback?.invoke() == true) return
         val p = exo ?: return
         error = null
         p.prepare()

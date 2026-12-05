@@ -867,7 +867,6 @@ internal fun VideoSurface(rp: RoomPlayer, modifier: Modifier, fit: VideoFit = Vi
         val exo = rp.player
         val error = rp.error
         when {
-            !rp.hasVideo -> Text("Sin cinta", style = MaterialTheme.typography.titleMedium, color = Color.White)
             error != null -> Column(
                 Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -876,6 +875,8 @@ internal fun VideoSurface(rp: RoomPlayer, modifier: Modifier, fit: VideoFit = Vi
                 Text(error, style = MaterialTheme.typography.bodyMedium, color = Color.White, textAlign = TextAlign.Center)
                 OutlinedButton(onClick = rp::retry) { Text("Reintentar") }
             }
+            rp.awaitingDrivePlayback -> Text("Cargando video de Mi Drive…", color = Color.White)
+            !rp.hasVideo -> Text("Sin cinta", style = MaterialTheme.typography.titleMedium, color = Color.White)
             exo != null -> {
                 // El reproductor vive más que esta vista (girar el teléfono, pasar a pantalla
                 // completa): hay que soltarlo del PlayerView al salir, o cada PlayerView viejo seguiría escuchándolo.

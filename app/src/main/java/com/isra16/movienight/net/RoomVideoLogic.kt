@@ -56,19 +56,24 @@ const val CREATE_ROOM_FROM_UPLOAD_PATH = "/create-room-from-upload"
 fun changeVideoPath(roomId: String): String = "/room/$roomId/change-video-from-upload"
 
 /** Cuerpo de `create-room-from-upload`. [password] vacía o en blanco = sala sin contraseña (no se manda). */
-fun createRoomBody(filename: String, password: String): JSONObject {
-    val body = JSONObject().put("filename", filename)
+fun createRoomBody(id: String, password: String, source: LibrarySource? = null): JSONObject {
+    val body = libraryVideoBody(id, source)
     val trimmed = password.trim()
     if (trimmed.isNotEmpty()) body.put("password", trimmed)
     return body
 }
 
 /** Cuerpo de `change-video-from-upload`. [hostToken] solo cuenta en salas sin dueño; si no hay, no se manda. */
-fun changeVideoBody(filename: String, hostToken: String?): JSONObject {
-    val body = JSONObject().put("filename", filename)
+fun changeVideoBody(id: String, hostToken: String?, source: LibrarySource? = null): JSONObject {
+    val body = libraryVideoBody(id, source)
     if (!hostToken.isNullOrEmpty()) body.put("hostToken", hostToken)
     return body
 }
+
+private fun libraryVideoBody(id: String, source: LibrarySource?): JSONObject =
+    JSONObject().put(if (source == LibrarySource.DRIVE) "driveId" else "filename", id).apply {
+        source?.let { put("source", it.wire) }
+    }
 
 /** Interpreta la respuesta de `POST /create-room-from-upload`. [code] `-1` = sin respuesta (red). */
 fun interpretCreateRoom(code: Int, body: String): CreateRoomResult {
@@ -106,6 +111,7 @@ private fun failureFromRoomVideoCall(code: Int, body: String): RoomVideoFailure 
         // 400 en estas dos rutas siempre habla del archivo (no existe, o no es un video): el server pudo haberlo borrado.
         400 -> RoomVideoFailure(apiErrorMessage(code, server), canRetry = false, libraryChanged = true)
         401 -> RoomVideoFailure(apiErrorMessage(code, server), canRetry = false)
+        409 -> RoomVideoFailure(apiErrorMessage(code, server), canRetry = false, libraryChanged = true)
         else -> RoomVideoFailure(
             apiErrorMessage(code, server),
             canRetry = code == -1 || code == 429 || code in 500..599,

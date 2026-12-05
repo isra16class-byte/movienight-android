@@ -9,6 +9,7 @@ import com.isra16.movienight.net.AvatarDirectory
 import com.isra16.movienight.net.AvatarImageLoader
 import com.isra16.movienight.net.MovieNightApi
 import com.isra16.movienight.net.PersistentCookieJar
+import com.isra16.movienight.net.DriveAndroidApi
 import com.isra16.movienight.net.VisibilityCounter
 import com.isra16.movienight.net.VideoUploader
 import com.isra16.movienight.net.normalizeBaseUrl
@@ -34,6 +35,7 @@ class AppContainer(context: Context) {
 
     val cookieJar = PersistentCookieJar(context)
     val httpClient: OkHttpClient = OkHttpClient.Builder().cookieJar(cookieJar).build()
+    internal val driveAndroid = DriveAndroidApi(baseUrl, httpClient)
 
     /**
      * Cliente para Socket.IO: comparte CookieJar y pool con [httpClient], pero con `readTimeout` largo.

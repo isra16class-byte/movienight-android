@@ -2,16 +2,45 @@ package com.isra16.movienight.net
 
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import kotlin.math.roundToLong
 
-/** Un video de la biblioteca compartida (`GET /api/uploads`). */
+enum class LibrarySource(val wire: String, val label: String) {
+    LOCAL("local", "Disco local"),
+    R2("r2", "Cloudflare R2"),
+    DRIVE("drive", "Mi Drive"),
+}
+
 data class LibraryItem(
-    /** Identificador opaco: nombre de archivo en disco o key de R2. Se reenvía tal cual al crear la sala. */
-    val filename: String,
+    val id: String,
     val displayName: String,
     val sizeBytes: Long,
     val modifiedMillis: Long,
-)
+    val source: LibrarySource? = null,
+    val available: Boolean = true,
+    val durationMs: Long? = null,
+    val hasThumbnail: Boolean = false,
+) {
+    val key: String get() = "${source?.wire.orEmpty()}:$id"
+    val details: String get() = listOfNotNull(
+        source?.label,
+        formatFileSize(sizeBytes),
+        "No disponible".takeUnless { available },
+    ).joinToString(" · ")
+}
+
+data class DriveAccount(
+    val status: String,
+    val email: String?,
+    val roomCount: Int,
+    val androidPicker: Boolean,
+) {
+    val connected: Boolean get() = status == "connected"
+}
+
+data class LibraryCatalog(val items: List<LibraryItem>, val driveStatus: String?, val driveAccount: DriveAccount?)
 
 /**
  * Parsea la respuesta de `GET /api/uploads`: un array `[{ filename, displayName, size, mtime }]`.
@@ -24,19 +53,58 @@ fun parseLibrary(body: String): List<LibraryItem>? {
     } catch (e: JSONException) {
         return null
     }
-    val items = ArrayList<LibraryItem>(array.length())
-    for (i in 0 until array.length()) {
-        val obj = array.optJSONObject(i) ?: continue
-        val filename = obj.optString("filename", "")
-        if (filename.isBlank()) continue
-        items += LibraryItem(
-            filename = filename,
-            displayName = obj.optString("displayName", "").ifBlank { filename },
-            sizeBytes = obj.optLong("size", 0L),
-            modifiedMillis = obj.optLong("mtime", 0L),
+    return parseLibraryItems(array, combined = false, driveConnected = false)
+}
+
+fun parseLibraryCatalog(body: String): LibraryCatalog? {
+    val obj = parseJsonObject(body) ?: return null
+    val items = obj.optJSONArray("items") ?: return null
+    val drive = obj.optJSONObject("providers")?.optString("drive")
+        ?.takeUnless { it.isBlank() || it == "disabled" || it == "sign-in" }
+    val account = obj.optJSONObject("driveAccount")?.let {
+        DriveAccount(
+            status = it.optString("status"),
+            email = (it.opt("email") as? String)?.takeIf(String::isNotBlank),
+            roomCount = it.optInt("roomCount").coerceAtLeast(0),
+            androidPicker = it.optBoolean("androidPicker"),
         )
     }
-    return items
+    val parsed = parseLibraryItems(items, combined = true, driveConnected = account?.connected == true)
+    return LibraryCatalog(parsed, drive, account)
+}
+
+private fun parseLibraryItems(array: JSONArray, combined: Boolean, driveConnected: Boolean): List<LibraryItem> =
+    (0 until array.length()).mapNotNull { index ->
+        val obj = array.optJSONObject(index) ?: return@mapNotNull null
+        val source = if (combined) {
+            val wire = obj.optString("source")
+            LibrarySource.entries.firstOrNull { it.wire == wire } ?: return@mapNotNull null
+        } else null
+        val isDrive = source == LibrarySource.DRIVE
+        val id = obj.opt(if (isDrive) "driveId" else "filename") as? String ?: return@mapNotNull null
+        if (id.isBlank()) return@mapNotNull null
+        val available = obj.optString("availability", "available") == "available"
+        LibraryItem(
+            id = id,
+            displayName = (obj.opt("displayName") as? String)?.takeIf { it.isNotBlank() }
+                ?: if (isDrive) "Video de Mi Drive" else id,
+            sizeBytes = obj.optLong("size", 0L),
+            modifiedMillis = parseModifiedMillis(obj),
+            source = source,
+            available = available && (!isDrive || driveConnected),
+            durationMs = obj.optLong("durationMs").takeIf { isDrive && it > 0 },
+            hasThumbnail = isDrive && obj.optBoolean("hasThumbnail"),
+        )
+    }
+
+private fun parseModifiedMillis(obj: JSONObject): Long {
+    val numeric = obj.optLong("mtime", Long.MIN_VALUE)
+    if (numeric != Long.MIN_VALUE) return numeric
+    return try {
+        Instant.parse(obj.optString("mtime")).toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        0L
+    }
 }
 
 /** `roomId` de la respuesta de `POST /create-room-from-upload` (`{ roomId, hostToken }`), o `null`. */

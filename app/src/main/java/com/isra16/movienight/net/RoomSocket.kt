@@ -113,9 +113,13 @@ class RoomSocket(
      * mensaje en cola y lo soltaría al reconectar, con una posición vieja y antes del `join-room`.
      * Quien llama decide si corresponde (ver `canEmitSync`).
      */
-    fun sendSync(msg: SyncMessage) {
+    fun sendSync(msg: SyncMessage, videoVersion: Long?) {
         val s = socket?.takeIf { it.connected() } ?: return
-        s.emit("sync", toSyncPayload(msg))
+        s.emit("sync", toSyncPayload(msg, videoVersion))
+    }
+
+    fun requestDrivePlayback() {
+        socket?.takeIf { it.connected() }?.emit("drive-playback-retry")
     }
 
     /** `buffering-status` (booleano plano). Igual que [sendSync], no se encola si no hay conexión. */

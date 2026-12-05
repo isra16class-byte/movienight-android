@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +37,7 @@ import com.isra16.movienight.net.MSG_PICK_VIDEO_FROM_PHONE
 import com.isra16.movienight.net.UploadState
 import com.isra16.movienight.net.canCancel
 import com.isra16.movienight.net.finishingLabel
-import com.isra16.movienight.net.formatFileSize
+import com.isra16.movienight.net.LibrarySource
 import com.isra16.movienight.net.isBusy
 import com.isra16.movienight.net.progressLabel
 import com.isra16.movienight.room.RoomViewModel
@@ -44,6 +45,10 @@ import com.isra16.movienight.ui.auth.ErrorText
 import com.isra16.movienight.ui.auth.GlassButton
 import com.isra16.movienight.ui.auth.GlassDialog
 import com.isra16.movienight.ui.auth.GlassLinkButton
+import com.isra16.movienight.ui.library.DriveFilters
+import com.isra16.movienight.ui.library.DriveSort
+import com.isra16.movienight.ui.library.DriveTapeCard
+import com.isra16.movienight.ui.library.driveTapes
 import com.isra16.movienight.ui.upload.UploadStatusBody
 import com.isra16.movienight.ui.upload.rememberNotificationGate
 
@@ -56,6 +61,8 @@ import com.isra16.movienight.ui.upload.rememberNotificationGate
 @Composable
 fun ChangeVideoDialog(vm: RoomViewModel) {
     var confirming by remember { mutableStateOf<LibraryItem?>(null) }
+    var driveQuery by rememberSaveable { mutableStateOf("") }
+    var driveSort by rememberSaveable { mutableStateOf(DriveSort.RECENT) }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         vm.onVideoPicked(uri)
     }
@@ -157,8 +164,27 @@ fun ChangeVideoDialog(vm: RoomViewModel) {
                         )
                     }
                 } else {
-                    items(library.items, key = { it.filename }) { item ->
-                        LibraryRow(item, enabled = !busy) { confirming = item }
+                    if (library.items.any { it.source == LibrarySource.DRIVE }) {
+                        item(key = "my-drive") {
+                            Column {
+                                Text("Mi Drive", style = MaterialTheme.typography.titleMedium)
+                                DriveFilters(driveQuery, { driveQuery = it }, driveSort, { driveSort = it })
+                            }
+                        }
+                        val tapes = library.items.driveTapes(driveQuery, driveSort)
+                        if (tapes.isEmpty()) item { Text("No hay cintas que coincidan con la búsqueda.") }
+                        items(tapes, key = { it.key }) { item ->
+                            DriveTapeCard(item, "Usar en esta sala", vm::driveThumbnail, !busy) { confirming = item }
+                        }
+                    }
+                    val otherItems = library.items.filter { it.source != LibrarySource.DRIVE }
+                    otherItems.groupBy { it.source }.forEach { (source, tapes) ->
+                        if (source != null) item(key = source.wire) {
+                            Text(source.label, style = MaterialTheme.typography.titleMedium)
+                        }
+                        items(tapes, key = { it.key }) { item ->
+                            LibraryRow(item, enabled = !busy && item.available) { confirming = item }
+                        }
                     }
                 }
             }
@@ -183,7 +209,9 @@ fun ChangeVideoDialog(vm: RoomViewModel) {
             dismissButton = { GlassLinkButton("Cancelar", enabled = true, onClick = { confirming = null }) },
         ) {
             Text(
-                "La sala pasará a «${item.displayName}». Todos verán el cambio y empezará en pausa.",
+                "La sala pasará a «${item.displayName}» y empezará en pausa." +
+                    if (item.source == LibrarySource.DRIVE) " Los invitados admitidos podrán ver esta cinta privada."
+                    else " Todos verán el cambio.",
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
@@ -207,7 +235,7 @@ private fun LibraryRow(item: LibraryItem, enabled: Boolean, onClick: () -> Unit)
             color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            formatFileSize(item.sizeBytes),
+            item.details,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

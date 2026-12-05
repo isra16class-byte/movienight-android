@@ -55,14 +55,23 @@ sealed interface RoomEvent {
         val videoFile: String?,
         val position: RoomPosition? = null,
         val subtitleFile: String? = null,
+        val drive: Boolean = false,
+        val videoVersion: Long? = null,
     ) : RoomEvent
-    data class VideoChanged(val videoFile: String?) : RoomEvent
+    data class VideoChanged(
+        val videoFile: String?,
+        val drive: Boolean = false,
+        val videoVersion: Long? = null,
+    ) : RoomEvent
+
+    class DrivePlaybackOffer(val socketId: String, val ticket: String, val videoVersion: Long) : RoomEvent
+    data class DrivePlaybackError(val videoVersion: Long, val reason: String) : RoomEvent
 
     /** `subtitle-changed`: el host subió un subtítulo nuevo (el server siempre lo convierte a `.vtt`). */
     data class SubtitleChanged(val subtitleFile: String) : RoomEvent
 
     /** `sync` del host (play, pause, seek o heartbeat). Solo llega a quien NO es host. */
-    data class Sync(val message: SyncMessage) : RoomEvent
+    data class Sync(val message: SyncMessage, val videoVersion: Long? = null) : RoomEvent
     data class MuteStatus(val muted: Boolean) : RoomEvent
     data class ViewerCount(val count: Int) : RoomEvent
     data class ViewerList(val viewers: List<Viewer>) : RoomEvent
@@ -78,7 +87,7 @@ sealed interface RoomEvent {
 val HANDLED_SERVER_EVENTS: List<String> = listOf(
     "room-error", "chat-history", "chat-message", "chat-rate-limited", "host-status", "room-data",
     "video-changed", "subtitle-changed", "sync", "mute-status", "viewer-count", "viewer-list", "typing", "kicked", "server-restarting",
-    "reaction",
+    "reaction", "drive-playback-offer", "drive-playback-error",
 )
 
 /**
@@ -104,11 +113,27 @@ fun parseServerEvent(name: String, args: Array<out Any?>): RoomEvent? {
                 it.optStringOrNull("videoFile"),
                 parseRoomPosition(it.optJSONObject("position")),
                 it.optStringOrNull("subtitleFile"),
+                it.optString("source") == "drive",
+                it.readVideoVersion(),
             )
         }
-        "video-changed" -> (first as? JSONObject)?.let { RoomEvent.VideoChanged(it.optStringOrNull("videoFile")) }
+        "video-changed" -> (first as? JSONObject)?.let {
+            RoomEvent.VideoChanged(it.optStringOrNull("videoFile"), it.optString("source") == "drive", it.readVideoVersion())
+        }
+        "drive-playback-offer" -> (first as? JSONObject)?.let {
+            val id = it.optStringOrNull("socketId") ?: return null
+            val ticket = it.optStringOrNull("ticket") ?: return null
+            val version = it.readVideoVersion() ?: return null
+            RoomEvent.DrivePlaybackOffer(id, ticket, version)
+        }
+        "drive-playback-error" -> (first as? JSONObject)?.let {
+            val version = it.readVideoVersion() ?: return null
+            RoomEvent.DrivePlaybackError(version, it.optString("reason"))
+        }
         "subtitle-changed" -> (first as? JSONObject)?.optStringOrNull("subtitleFile")?.let { RoomEvent.SubtitleChanged(it) }
-        "sync" -> (first as? JSONObject)?.let(::parseSyncMessage)?.let { RoomEvent.Sync(it) }
+        "sync" -> (first as? JSONObject)?.let { obj ->
+            parseSyncMessage(obj)?.let { RoomEvent.Sync(it, obj.readVideoVersion()) }
+        }
         "mute-status" -> (first as? JSONObject)?.let { RoomEvent.MuteStatus(it.optBoolean("muted", false)) }
         "viewer-count" -> (first as? Number)?.let { RoomEvent.ViewerCount(it.toInt()) }
         "viewer-list" -> (first as? JSONArray)?.let { RoomEvent.ViewerList(parseViewers(it)) }

@@ -3,12 +3,48 @@ package com.isra16.movienight
 import com.isra16.movienight.net.formatFileSize
 import com.isra16.movienight.net.parseCreatedRoomId
 import com.isra16.movienight.net.parseLibrary
+import com.isra16.movienight.net.parseLibraryCatalog
+import com.isra16.movienight.ui.library.DriveSort
+import com.isra16.movienight.ui.library.driveDuration
+import com.isra16.movienight.ui.library.driveTapes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryParsingTest {
+
+    @Test
+    fun driveCatalogoIncluyeMetadatosYConservaCintasAntiguas() {
+        val body = """
+            {
+              "providers": {"drive": "available"},
+              "driveAccount": {
+                "status": "connected", "email": "cuenta@example.test", "roomCount": 2, "androidPicker": true
+              },
+              "items": [
+                {"source":"drive","driveId":"old","displayName":"Antigua","mtime":1},
+                {"source":"drive","driveId":"new","displayName":"Otra","mtime":2,"durationMs":3723000,"hasThumbnail":true},
+                {"source":"r2","filename":"video-r2","displayName":"Otra en R2"},
+                {"source":"local","filename":"video-local"}
+              ]
+            }
+        """.trimIndent()
+
+        val catalog = parseLibraryCatalog(body)!!
+        assertEquals("cuenta@example.test", catalog.driveAccount?.email)
+        assertEquals(2, catalog.driveAccount?.roomCount)
+        assertTrue(catalog.driveAccount?.androidPicker == true)
+        val recent = catalog.items.driveTapes("", DriveSort.RECENT)
+        assertEquals(listOf("new", "old"), recent.map { it.id })
+        assertEquals("1:02:03", driveDuration(recent.first().durationMs!!))
+        assertTrue(recent.first().hasThumbnail)
+        assertNull(recent.last().durationMs)
+        assertFalse(recent.last().hasThumbnail)
+        assertEquals(listOf("old", "new"), catalog.items.driveTapes("", DriveSort.TITLE).map { it.id })
+        assertEquals(listOf("new"), catalog.items.driveTapes("  otra ", DriveSort.TITLE).map { it.id })
+    }
 
     @Test
     fun parseaLaListaConLaFormaRealDelServer() {
@@ -21,7 +57,7 @@ class LibraryParsingTest {
         """.trimIndent()
         val items = parseLibrary(body)!!
         assertEquals(2, items.size)
-        assertEquals("1727890000__peli-nueva.mp4", items[0].filename)
+        assertEquals("1727890000__peli-nueva.mp4", items[0].id)
         assertEquals("peli-nueva.mp4", items[0].displayName)
         assertEquals(1572864000L, items[0].sizeBytes)
         assertEquals(1727890000123L, items[0].modifiedMillis)
@@ -43,7 +79,7 @@ class LibraryParsingTest {
     @Test
     fun descartaElementosSinFilename() {
         val items = parseLibrary("""[{"displayName":"huérfano"},{"filename":"ok.mp4"},"basura",{"filename":"  "}]""")!!
-        assertEquals(listOf("ok.mp4"), items.map { it.filename })
+        assertEquals(listOf("ok.mp4"), items.map { it.id })
     }
 
     @Test

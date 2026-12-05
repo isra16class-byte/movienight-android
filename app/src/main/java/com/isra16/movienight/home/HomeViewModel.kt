@@ -15,7 +15,10 @@ import com.isra16.movienight.net.ADMIN_PROBE_PATH
 import com.isra16.movienight.net.AdminAccess
 import com.isra16.movienight.net.CREATE_ROOM_FROM_UPLOAD_PATH
 import com.isra16.movienight.net.CreateRoomResult
+import com.isra16.movienight.net.DriveAccount
 import com.isra16.movienight.net.LibraryItem
+import com.isra16.movienight.net.LibrarySource
+import com.isra16.movienight.net.parseLibraryCatalog
 import com.isra16.movienight.net.MovieNightApi
 import com.isra16.movienight.net.UploadFlow
 import com.isra16.movienight.net.UploadGoal
@@ -53,30 +56,47 @@ import org.json.JSONObject
 
 private const val MSG_NAME_NOT_SAVED = "No se pudo guardar. Inténtalo de nuevo."
 
+internal sealed interface DrivePrompt {
+    class Connect(val serverClientId: String) : DrivePrompt
+    class Pick(val email: String) : DrivePrompt
+}
+
+private const val DRIVE_ANDROID_UNAVAILABLE = "Google Drive no pudo abrirse en la app. Puedes gestionarlo en el navegador."
+
 /** Estado de la lista de la biblioteca. */
 sealed interface LibraryState {
     data object Loading : LibraryState
     data class Error(val message: String) : LibraryState
-    data class Loaded(val items: List<LibraryItem>) : LibraryState
+    data class Loaded(
+        val items: List<LibraryItem>,
+        val driveStatus: String? = null,
+        val driveAccount: DriveAccount? = null,
+    ) : LibraryState
 }
 
 /**
- * `GET /api/uploads` ya interpretado. Lo usan la pantalla principal y el cambio de video dentro de una
- * sala. Si el server contesta 401 llama a [onSessionExpired] (la app vuelve sola al login).
+ * Lee la biblioteca combinada. En servidores anteriores consulta `GET /api/uploads`. La usan Inicio y Cambiar video.
+ * Si el servidor contesta 401 llama a [onSessionExpired].
  */
 suspend fun fetchLibrary(api: MovieNightApi, baseUrl: String, onSessionExpired: suspend () -> Unit): LibraryState {
-    val result = api.get(baseUrl, "/api/uploads")
+    val combined = api.get(baseUrl, "/api/library")
+    val legacy = combined.code == 404
+    val result = if (legacy) api.get(baseUrl, "/api/uploads") else combined
     if (isSessionExpired(result.code)) onSessionExpired()
     return if (result.code == 200) {
-        parseLibrary(result.body)?.let { LibraryState.Loaded(it) }
-            ?: LibraryState.Error(MSG_WRONG_SERVER_ADDRESS)
+        val library = if (legacy) {
+            parseLibrary(result.body)?.let { LibraryState.Loaded(it) }
+        } else {
+            parseLibraryCatalog(result.body)?.let { LibraryState.Loaded(it.items, it.driveStatus, it.driveAccount) }
+        }
+        library ?: LibraryState.Error(MSG_WRONG_SERVER_ADDRESS)
     } else {
         LibraryState.Error(apiErrorMessage(result.code, serverErrorMessage(result.body)))
     }
 }
 
 /**
- * Pantalla principal: biblioteca compartida (`GET /api/uploads`), subir un video del teléfono a esa
+ * Pantalla principal: biblioteca compartida y Mi Drive, subir un video del teléfono a la
  * biblioteca (URL prefirmada de R2, Fase 4A), crear una sala con un video de la biblioteca
  * (`POST /create-room-from-upload`), subir un video y crear la sala en un solo paso (Fase 4B) y unirse a
  * una sala por código o link.
@@ -123,6 +143,142 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** Link del panel web (`/admin.html`), que se abre en el navegador del teléfono. */
     val adminPanelLink: String
         get() = adminPanelUrl(baseUrl)
+
+    val driveLibraryLink: String get() = "$baseUrl/library.html"
+
+    private val driveApi = container.driveAndroid
+    private var driveConnectionState: String? = null
+    private var activeDrivePrompt: DrivePrompt? = null
+    private var replacingDrive = false
+    internal var drivePrompt by mutableStateOf<DrivePrompt?>(null)
+        private set
+    var driveBusy by mutableStateOf(false)
+        private set
+    var driveMessage by mutableStateOf<String?>(null)
+        private set
+    var driveError by mutableStateOf<String?>(null)
+        private set
+
+    suspend fun driveThumbnail(id: String) = driveApi.thumbnail(id)
+
+    fun connectDrive(replace: Boolean) {
+        if (driveBusy) return
+        beginDriveAction()
+        replacingDrive = replace
+        viewModelScope.launch {
+            val result = driveApi.start(replace)
+            val body = parseJsonObject(result.body)
+            val state = body?.optString("state")?.takeIf(String::isNotBlank)
+            val clientId = body?.optString("serverClientId")?.takeIf(String::isNotBlank)
+            if (result.code != 200 || state == null || clientId == null) {
+                endDriveAction(error = driveResultError(result))
+                if (replace) refresh()
+            } else {
+                driveConnectionState = state
+                drivePrompt = DrivePrompt.Connect(clientId)
+            }
+        }
+    }
+
+    fun pickDriveVideos() {
+        val account = (library as? LibraryState.Loaded)?.driveAccount ?: return
+        val email = account.email ?: return
+        if (driveBusy || !account.connected) return
+        beginDriveAction()
+        drivePrompt = DrivePrompt.Pick(email)
+    }
+
+    internal fun takeDrivePrompt(prompt: DrivePrompt): Boolean {
+        if (drivePrompt !== prompt) return false
+        activeDrivePrompt = prompt
+        drivePrompt = null
+        return true
+    }
+
+    internal fun stopDrivePrompt(unavailable: Boolean) {
+        if (activeDrivePrompt == null) return
+        val refreshConnection = replacingDrive
+        if (unavailable) endDriveAction(error = DRIVE_ANDROID_UNAVAILABLE)
+        else endDriveAction(message = "Operación cancelada.")
+        if (refreshConnection) refresh()
+    }
+
+    internal fun finishDrivePrompt(code: String?, token: String?, ids: List<String>) {
+        val prompt = activeDrivePrompt ?: return
+        val state = driveConnectionState
+        activeDrivePrompt = null
+        driveConnectionState = null
+        when (prompt) {
+            is DrivePrompt.Connect -> viewModelScope.launch {
+                if (code.isNullOrBlank() || state == null) {
+                    endDriveAction(error = DRIVE_ANDROID_UNAVAILABLE)
+                } else {
+                    val result = driveApi.complete(state, code)
+                    if (result.code == 200) endDriveAction(message = "Google Drive conectado.")
+                    else endDriveAction(error = driveResultError(result))
+                }
+                refresh()
+            }
+            is DrivePrompt.Pick -> when {
+                ids.isEmpty() -> endDriveAction(message = "No se seleccionaron videos.")
+                token.isNullOrBlank() -> endDriveAction(error = DRIVE_ANDROID_UNAVAILABLE)
+                else -> viewModelScope.launch { importDriveVideos(token, ids) }
+            }
+        }
+    }
+
+    private suspend fun importDriveVideos(token: String, ids: List<String>) {
+        var added = 0
+        var existing = 0
+        var error: String? = null
+        for (batch in ids.chunked(5)) {
+            val result = driveApi.import(token, batch)
+            val body = parseJsonObject(result.body)
+            val items = body?.optJSONArray("items")
+            if (result.code != 200 || items == null) {
+                error = driveResultError(result)
+                break
+            }
+            for (index in 0 until items.length()) {
+                if (items.optJSONObject(index)?.optBoolean("added") == true) added++ else existing++
+            }
+            val fileError = body.optJSONArray("errors")?.optJSONObject(0)
+            if (error == null && fileError != null) {
+                error = if (fileError.optString("code") == "DRIVE_CONFIRM_REVISION") {
+                    "Una cinta cambió en Drive. Puedes confirmar su nueva versión en el navegador."
+                } else fileError.optString("message")
+            }
+        }
+        val message = when {
+            added > 0 -> if (added == 1) "Se agregó 1 video." else "Se agregaron $added videos."
+            existing > 0 -> if (existing == 1) "La cinta ya estaba en Mi Drive." else "Las cintas ya estaban en Mi Drive."
+            else -> null
+        }
+        endDriveAction(message = message, error = error)
+        refresh()
+    }
+
+    private fun beginDriveAction() {
+        driveBusy = true
+        driveError = null
+        driveMessage = null
+    }
+
+    private fun endDriveAction(message: String? = null, error: String? = null) {
+        drivePrompt = null
+        activeDrivePrompt = null
+        driveConnectionState = null
+        replacingDrive = false
+        driveBusy = false
+        driveMessage = message
+        driveError = error
+    }
+
+    private suspend fun driveResultError(result: MovieNightApi.Result): String {
+        if (isSessionExpired(result.code)) container.session.refresh()
+        return if (result.code == 404) DRIVE_ANDROID_UNAVAILABLE
+        else apiErrorMessage(result.code, serverErrorMessage(result.body))
+    }
 
     /** Vuelve a preguntar si la cuenta es admin. Una respuesta dudosa (sin red, 5xx) no cambia lo ya sabido. */
     fun refreshAdminAccess() {
@@ -391,8 +547,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
      * `POST /create-room-from-upload` con la key de un video de la biblioteca. Si sale bien y la sala lleva
      * contraseña, la deja en memoria para que la pantalla de la sala no la vuelva a pedir.
      */
-    private suspend fun createRoomFromKey(key: String, password: String): CreateRoomResult {
-        val result = api.postJson(baseUrl, CREATE_ROOM_FROM_UPLOAD_PATH, createRoomBody(key, password))
+    private suspend fun createRoomFromKey(key: String, password: String, source: LibrarySource? = null): CreateRoomResult {
+        val result = api.postJson(baseUrl, CREATE_ROOM_FROM_UPLOAD_PATH, createRoomBody(key, password, source))
         if (isSessionExpired(result.code)) container.session.refresh()
         val parsed = interpretCreateRoom(result.code, result.body)
         val trimmed = password.trim()
@@ -410,7 +566,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         createRoomError = null
         viewModelScope.launch {
             try {
-                when (val result = createRoomFromKey(item.filename, password)) {
+                when (val result = createRoomFromKey(item.id, password, item.source)) {
                     is CreateRoomResult.Ok -> onCreated(result.roomId)
                     is CreateRoomResult.Failed -> {
                         createRoomError = result.failure.message
