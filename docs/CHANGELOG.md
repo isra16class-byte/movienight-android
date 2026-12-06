@@ -5,7 +5,14 @@ histórico archivado, cuando exista, va a vivir en `docs/historico/`.
 
 ---
 
-## 2026-12-05 — Google Picker integrado en Biblioteca
+## 2026-12-06 — Selector de Mi Drive publicado desde el servidor
+
+- «Agregar videos → Google Drive» carga el selector retro del servidor con MP4 agrupados por carpeta, búsqueda, orden y selección múltiple persistente. Después del consentimiento de lectura de Drive, «Agregar (N)» procesa el grupo en una sola confirmación.
+- El permiso de Google permite ver y descargar todos los archivos de Drive. Las conexiones anteriores completan este consentimiento desde Biblioteca web. La página integrada de Android informa cómo abrirla cuando hace falta autorizar.
+- La app instalada usa su servidor configurado y recibe el selector publicado mediante la página existente /android/drive-picker. Esta entrega corresponde al servidor y a la documentación de la integración Android.
+- Probado en el Infinix X6871 por Wi-Fi durante el piloto. El recorrido directo final se comprobó en Chrome del Infinix con dos videos ya importados y devolvió «Ya estaban en Mi Drive: 2». La pestaña de la app y sus carpetas se comprobaron previamente en el piloto. En producción se verificaron salud y recursos compartidos.
+- Servidor publicado con aprobación del usuario el 6 de diciembre de 2026 mediante movienight-app:drive-folders-multi-20261206. La cuenta completa el permiso de lectura en producción al agregar videos. El detalle de pruebas y despliegue figura en docs/PLAN-GOOGLE-DRIVE.md del repositorio del servidor.
+\r\n## 2026-12-05 — Google Picker integrado en Biblioteca
 
 - «Agregar videos → Google Drive» abre una pestaña integrada cuando el navegador admite el retorno de Auth Tab. Con Mi Drive conectado, el selector se abre sin volver a pedir el consentimiento de Google. Si es preciso reconectar, se usa la autorización nativa existente y se reintenta la apertura.
 - Al volver, la Biblioteca confirma el estado con el backend, actualiza «Mis videos» y presenta el resultado. Un fallo de apertura activa el respaldo nativo. Cancelar desde Picker o cerrar la pestaña vuelve a Biblioteca.
